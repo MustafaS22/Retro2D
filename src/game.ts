@@ -1,0 +1,653 @@
+import * as THREE from 'three';
+import { CAM_YAW, ZOOM_LEVELS } from './config';
+import { Input, TouchControls } from './core/input';
+import { Drv, type Vehicle } from './entities/vehicle';
+import { BeamBatch, GlowBatch, Particles, PK, ShadowBatch, TrafficLights } from './render/effects';
+import { makeWorldMaterial } from './render/materials';
+import { PixelRenderer } from './render/pixelRenderer';
+import { SpriteAtlas, SpriteBatch, createSpriteMaterial } from './render/sprites';
+import { Bullets } from './systems/bullets';
+import { DayNight } from './systems/daynight';
+import { Missions } from './systems/missions';
+import { PS, PedManager, pushHuman } from './systems/peds';
+import { PoliceManager } from './systems/police';
+import { VehicleManager } from './systems/vehicles';
+import { Hud } from './ui/hud';
+import { Minimap } from './ui/minimap';
+import { clamp, rand } from './util/math';
+import { City, Probe } from './world/city';
+
+interface Weapon {
+  name: string;
+  rate: number;
+  dmg: number;
+  speed: number;
+  spread: number;
+}
+const WEAPONS: Weapon[] = [
+  { name: 'FISTS', rate: 0.38, dmg: 30, speed: 0, spread: 0 },
+  { name: 'PISTOL', rate: 0.26, dmg: 26, speed: 58, spread: 0.03 },
+  { name: 'SMG', rate: 0.085, dmg: 13, speed: 62, spread: 0.1 },
+  { name: 'ROCKET', rate: 1.1, dmg: 0, speed: 30, spread: 0 },
+];
+
+export class Player {
+  onFoot = true;
+  dead = false;
+  hp = 100;
+  maxHp = 100;
+  weapon = 1;
+  ammo = [Infinity, Infinity, 300, 8];
+  dx = 0;
+  dz = 1;
+  vx = 0;
+  vz = 0;
+  anim = 0;
+  moving = false;
+  fireCd = 0;
+  deadT = 0;
+  hitT = 0;
+  regenT = 0;
+  weaponLabel(): string {
+    const a = this.ammo[this.weapon];
+    return WEAPONS[this.weapon].name + (this.weapon === 0 ? '' : ' ' + (a === Infinity ? '∞' : a));
+  }
+  refillAmmo(): void {
+    this.ammo[2] = 300;
+    this.ammo[3] = 8;
+  }
+}
+
+/** Owns every system and runs the simulation + frame assembly. */
+export class Game {
+  readonly renderer: PixelRenderer;
+  readonly city = new City();
+  readonly input = new Input();
+  readonly player = new Player();
+  readonly dayNight = new DayNight();
+  readonly atlas: SpriteAtlas;
+  readonly sprites: SpriteBatch;
+  readonly shadows = new ShadowBatch(620);
+  readonly glow = new GlowBatch(760);
+  readonly beams = new BeamBatch(12);
+  readonly particles = new Particles(480);
+  readonly tlights: TrafficLights;
+  readonly hud: Hud;
+  readonly minimap: Minimap;
+  readonly vehicles: VehicleManager;
+  readonly peds: PedManager;
+  readonly police: PoliceManager;
+  readonly bullets: Bullets;
+  readonly missions: Missions;
+
+  time = 0;
+  cash = 0;
+  px = 0;
+  py = 0;
+  pz = 0;
+  pvx = 0;
+  pvz = 0;
+  playerVeh: Vehicle | null = null;
+  lightBudget = 0;
+
+  private touch: TouchControls;
+  private probe = new Probe();
+  private zoomIdx = 1;
+  private zoomBase = 1.15;
+  private zoomCur = 1.15;
+  private camX = 0;
+  private camZ = 0;
+  private shakeMag = 0;
+  private casterY: number[] = [];
+  private shear = { x: 0, z: 0 };
+
+  constructor(host: HTMLElement) {
+    this.renderer = new PixelRenderer(host);
+    const scene = this.renderer.scene;
+
+    const geo = this.city.build();
+    const world = new THREE.Mesh(geo, makeWorldMaterial(true));
+    world.frustumCulled = false;
+    scene.add(world);
+
+    this.atlas = new SpriteAtlas();
+    const smat = createSpriteMaterial();
+    // static trees + bushes: one batch, written once
+    const trees = new SpriteBatch(this.city.trees.length + this.city.bushes.length + 8, smat);
+    trees.begin();
+    for (const t of this.city.trees) {
+      const f = this.atlas.frames[this.atlas.treeFrames[t.f]];
+      trees.add(f, t.x, this.city.groundY(t.x, t.z), t.z, 1, (t.x * 7 + t.z * 3) % 2 > 1);
+    }
+    for (const b of this.city.bushes) trees.add(this.atlas.frames[this.atlas.bushFrame], b.x, this.city.groundY(b.x, b.z), b.z, 1, false);
+    trees.end();
+    scene.add(trees.mesh);
+    this.sprites = new SpriteBatch(220, smat);
+    scene.add(this.sprites.mesh);
+
+    scene.add(this.shadows.mesh);
+    scene.add(this.glow.mesh);
+    scene.add(this.beams.mesh);
+    scene.add(this.particles.mesh);
+    this.tlights = new TrafficLights(this.city);
+    scene.add(this.tlights.mesh);
+
+    for (const l of this.city.lamps) this.glow.addStatic(l.gx, 0.1, l.gz, 13, 13, 0.85, 0.66, 0.3);
+    for (const c of this.city.casters) this.casterY.push(this.city.groundY(c.x, c.z) + 0.03);
+
+    this.px = this.city.spawn.x;
+    this.pz = this.city.spawn.z;
+    this.py = this.city.groundY(this.px, this.pz);
+    this.camX = this.px;
+    this.camZ = this.pz;
+
+    this.police = new PoliceManager(this);
+    this.vehicles = new VehicleManager(this);
+    scene.add(this.vehicles.group);
+    this.peds = new PedManager(this);
+    this.bullets = new Bullets(this);
+    scene.add(this.bullets.mesh);
+    this.missions = new Missions(this);
+
+    this.touch = new TouchControls(this.input);
+    this.hud = new Hud();
+    this.minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, this.city);
+
+    const q = new URLSearchParams(location.search);
+    const t = q.get('time');
+    this.dayNight.hour = t ? parseFloat(t) : 8;
+    this.dayNight.apply();
+
+    this.vehicles.populate();
+    this.peds.populate();
+    void this.touch;
+  }
+
+  // ------------------------------------------------------------ utilities
+  toast(msg: string): void {
+    this.hud.toast(msg);
+  }
+  addCash(n: number): void {
+    this.cash = Math.max(0, this.cash + n);
+  }
+  shake(m: number): void {
+    this.shakeMag = Math.max(this.shakeMag, m);
+  }
+  onVehicleLanded(v: Vehicle): void {
+    this.missions.onLanded(v);
+  }
+  headingScreen(): number {
+    let hx: number;
+    let hz: number;
+    if (this.playerVeh && !this.player.onFoot) {
+      hx = Math.sin(this.playerVeh.yaw);
+      hz = Math.cos(this.playerVeh.yaw);
+    } else {
+      hx = this.player.dx;
+      hz = this.player.dz;
+    }
+    const sx = hx * Math.cos(CAM_YAW) - hz * Math.sin(CAM_YAW);
+    const sy = -hx * Math.sin(CAM_YAW) - hz * Math.cos(CAM_YAW);
+    return Math.atan2(sx, sy);
+  }
+
+  // ----------------------------------------------------------------- update
+  update(dt: number): void {
+    this.time += dt;
+    const inp = this.input;
+    inp.poll();
+    const pl = this.player;
+
+    if (inp.takeZoom()) {
+      this.zoomIdx = (this.zoomIdx + 1) % ZOOM_LEVELS.length;
+      this.zoomBase = ZOOM_LEVELS[this.zoomIdx];
+    }
+    const pinch = inp.takePinch();
+    if (pinch !== 1) this.zoomBase = clamp(this.zoomBase * pinch, 0.62, 2.0);
+    if (inp.takeSkip()) this.dayNight.skip(3);
+
+    if (pl.dead) {
+      pl.deadT -= dt;
+      if (pl.deadT <= 0) this.respawn();
+    } else {
+      this.updatePlayer(dt);
+    }
+
+    this.dayNight.update(dt);
+    this.tlights.update(this.time);
+    this.vehicles.update(dt);
+    // player position follows the vehicle when driving
+    if (this.playerVeh && !pl.onFoot) {
+      const v = this.playerVeh;
+      this.px = v.x;
+      this.pz = v.z;
+      this.py = v.y;
+      this.pvx = v.vx;
+      this.pvz = v.vz;
+    } else {
+      this.pvx = pl.vx;
+      this.pvz = pl.vz;
+    }
+    this.peds.update(dt);
+    this.police.update(dt);
+    this.bullets.update(dt);
+    this.particles.update(dt);
+    this.missions.update(dt);
+    if (pl.hitT > 0) pl.hitT -= dt;
+    if (!pl.dead) {
+      pl.regenT += dt;
+      if (pl.regenT > 6 && pl.hp < pl.maxHp) pl.hp = Math.min(pl.maxHp, pl.hp + 3 * dt);
+    }
+    this.hud.update(this, dt);
+    this.shakeMag *= Math.exp(-5 * dt);
+    this.updateCamera(dt);
+  }
+
+  private updatePlayer(dt: number): void {
+    const inp = this.input;
+    const pl = this.player;
+    pl.fireCd -= dt;
+    if (inp.takeSwap()) {
+      let w = pl.weapon;
+      for (let k = 0; k < WEAPONS.length; k++) {
+        w = (w + 1) % WEAPONS.length;
+        if (pl.ammo[w] > 0) break;
+      }
+      pl.weapon = w;
+      this.toast(WEAPONS[w].name);
+    }
+    if (inp.takeEnter()) {
+      if (pl.onFoot) this.tryEnter();
+      else this.exitVehicle();
+    }
+
+    if (pl.onFoot) {
+      // screen-space stick -> world direction using the fixed camera yaw
+      const sx = inp.moveX;
+      const sy = inp.moveY;
+      const wx = sx * Math.cos(CAM_YAW) + sy * -Math.sin(CAM_YAW);
+      const wz = sx * -Math.sin(CAM_YAW) + sy * -Math.cos(CAM_YAW);
+      const mag = Math.min(1, Math.hypot(sx, sy));
+      const sp = 4.6 * (mag > 0.85 ? 1.15 : 0.6 + mag * 0.5);
+      const tvx = mag > 0.01 ? (wx / Math.hypot(wx, wz)) * sp * (mag > 0.01 ? 1 : 0) : 0;
+      const tvz = mag > 0.01 ? (wz / Math.hypot(wx, wz)) * sp : 0;
+      const k = Math.min(1, dt * 14);
+      pl.vx += (tvx - pl.vx) * k;
+      pl.vz += (tvz - pl.vz) * k;
+      pl.moving = Math.hypot(pl.vx, pl.vz) > 0.6;
+      if (mag > 0.12) {
+        pl.dx = wx / Math.hypot(wx, wz);
+        pl.dz = wz / Math.hypot(wx, wz);
+      }
+      this.px += pl.vx * dt;
+      this.pz += pl.vz * dt;
+      if (pl.moving) pl.anim += dt * (Math.hypot(pl.vx, pl.vz) > 4 ? 9 : 6);
+      // statics
+      const p = this.probe;
+      p.x = this.px;
+      p.z = this.pz;
+      p.r = 0.45;
+      p.y = this.py + 0.3;
+      this.city.collide(p);
+      this.px = p.x;
+      this.pz = p.z;
+      this.py = this.city.groundY(this.px, this.pz);
+      this.pushOutOfVehicles(dt);
+    } else if (this.playerVeh) {
+      const v = this.playerVeh;
+      v.steer = -inp.moveX;
+      const fwd = clamp(Math.max(inp.moveY, 0) + inp.gas, 0, 1);
+      const back = clamp(Math.max(-inp.moveY, 0) + inp.brakeBtn, 0, 1);
+      if (back > 0 && v.vF < 0.7 && fwd === 0) {
+        v.throttle = -back;
+        v.brake = 0;
+      } else {
+        v.throttle = fwd;
+        v.brake = back;
+      }
+      v.handbrake = inp.handbrake;
+      pl.dx = Math.sin(v.yaw);
+      pl.dz = Math.cos(v.yaw);
+      pl.moving = false;
+    }
+
+    if (inp.fire) this.fire();
+  }
+
+  private pushOutOfVehicles(dt: number): void {
+    const pl = this.player;
+    const vs = this.vehicles.list;
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i];
+      if (!v.active) continue;
+      const rx = this.px - v.x;
+      const rz = this.pz - v.z;
+      const far = v.t.len * 0.5 + 2;
+      if (rx * rx + rz * rz > far * far) continue;
+      if (Math.abs(v.y - this.py) > 1.8) continue;
+      const sy = Math.sin(v.yaw);
+      const cy = Math.cos(v.yaw);
+      for (let s = -1; s <= 1; s += 2) {
+        const cx = v.x + sy * v.t.len * 0.27 * s;
+        const cz = v.z + cy * v.t.len * 0.27 * s;
+        const dx = this.px - cx;
+        const dz = this.pz - cz;
+        const rr = v.t.wid * 0.5 + 0.55;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= rr * rr) continue;
+        const d = Math.sqrt(d2) || 0.001;
+        this.px += (dx / d) * (rr - d);
+        this.pz += (dz / d) * (rr - d);
+        const sp = Math.hypot(v.vx, v.vz);
+        if (sp > 5 && !v.wreck) {
+          const closing = -(dx * v.vx + dz * v.vz) / d;
+          if (closing > 3 && pl.hitT <= 0) {
+            this.hurtPlayer(Math.min(60, sp * 2.4));
+            pl.vx += (dx / d) * 6;
+            pl.vz += (dz / d) * 6;
+          }
+        }
+      }
+    }
+    void dt;
+  }
+
+  private tryEnter(): void {
+    const v = this.vehicles.nearest(this.px, this.pz, 3.6);
+    if (!v || v.wreck) {
+      this.toast('NO VEHICLE NEARBY');
+      return;
+    }
+    const wasPolice = v.drv === Drv.Police;
+    if (v.drv === Drv.Ai || v.drv === Drv.Police) {
+      // carjack: the driver bails out
+      const sy = Math.sin(v.yaw);
+      const cy = Math.cos(v.yaw);
+      this.peds.spawnFleeing(v.x + cy * 1.8, v.z - sy * 1.8, cy, -sy);
+      this.police.crime(wasPolice ? 0.9 : 0.35, v.x, v.z);
+      this.peds.scare(v.x, v.z, 14);
+    }
+    v.drv = Drv.Player;
+    v.parked = false;
+    v.deployed = false;
+    v.panic = 0;
+    this.playerVeh = v;
+    this.player.onFoot = false;
+    this.player.vx = 0;
+    this.player.vz = 0;
+    this.px = v.x;
+    this.pz = v.z;
+  }
+
+  exitVehicle(): void {
+    const v = this.playerVeh;
+    if (!v) return;
+    const sy = Math.sin(v.yaw);
+    const cy = Math.cos(v.yaw);
+    const p = this.probe;
+    const side = v.t.wid * 0.5 + 1.0;
+    // try left door, right door, then behind / ahead of the car
+    const tries: [number, number][] = [
+      [cy * side, -sy * side],
+      [-cy * side, sy * side],
+      [-sy * (v.t.len * 0.5 + 1), -cy * (v.t.len * 0.5 + 1)],
+      [sy * (v.t.len * 0.5 + 1), cy * (v.t.len * 0.5 + 1)],
+    ];
+    let ox = v.x + tries[0][0];
+    let oz = v.z + tries[0][1];
+    for (const [ddx, ddz] of tries) {
+      p.x = v.x + ddx;
+      p.z = v.z + ddz;
+      p.r = 0.5;
+      p.y = v.y + 0.3;
+      this.city.collide(p);
+      if (!p.hit) {
+        ox = p.x;
+        oz = p.z;
+        break;
+      }
+    }
+    v.drv = Drv.None;
+    v.throttle = 0;
+    v.brake = 0.4;
+    v.steer = 0;
+    this.playerVeh = null;
+    const pl = this.player;
+    pl.onFoot = true;
+    this.px = ox;
+    this.pz = oz;
+    this.py = this.city.groundY(ox, oz);
+    pl.vx = 0;
+    pl.vz = 0;
+  }
+
+  ejectPlayer(v: Vehicle, dmg: number): void {
+    if (this.playerVeh !== v) return;
+    this.playerVeh = null;
+    const pl = this.player;
+    pl.onFoot = true;
+    this.px = v.x + 2.2;
+    this.pz = v.z + 1.2;
+    pl.vx = 3;
+    pl.vz = 2;
+    this.hurtPlayer(dmg);
+  }
+
+  hurtPlayer(d: number): void {
+    const pl = this.player;
+    if (pl.dead) return;
+    const dmg = pl.onFoot ? d : d * 0.45;
+    pl.hp -= dmg;
+    pl.hitT = 0.3;
+    pl.regenT = 0;
+    this.shake(Math.min(0.7, dmg / 30));
+    if (pl.onFoot) this.particles.burst(PK.Blood, 3, this.px, this.py + 1.2, this.pz, 2, 3, 0.5, 0.2, 0.1, 0xb01030);
+    if (pl.hp <= 0) this.die();
+  }
+
+  private die(): void {
+    const pl = this.player;
+    pl.dead = true;
+    pl.deadT = 3.4;
+    pl.hp = 0;
+    this.hud.setWasted(true);
+    if (this.playerVeh) {
+      this.playerVeh.drv = Drv.None;
+      this.playerVeh = null;
+    }
+    pl.onFoot = true;
+    this.addCash(-Math.floor(this.cash * 0.1));
+    this.missions.reset();
+  }
+
+  private respawn(): void {
+    const pl = this.player;
+    pl.dead = false;
+    pl.hp = pl.maxHp;
+    pl.vx = 0;
+    pl.vz = 0;
+    this.px = this.city.spawn.x + rand(-1, 1);
+    this.pz = this.city.spawn.z;
+    this.py = this.city.groundY(this.px, this.pz);
+    this.police.reset();
+    pl.refillAmmo();
+    this.hud.setWasted(false);
+    this.toast('PATCHED UP AT THE CLINIC');
+  }
+
+  // ----------------------------------------------------------------- combat
+  private fire(): void {
+    const pl = this.player;
+    if (pl.fireCd > 0 || pl.dead) return;
+    const w = WEAPONS[pl.weapon];
+    if (pl.ammo[pl.weapon] <= 0) {
+      pl.weapon = 1;
+      return;
+    }
+    pl.fireCd = w.rate;
+    let dx = pl.dx;
+    let dz = pl.dz;
+    const ox = this.px;
+    const oz = this.pz;
+    // soft aim assist toward the nearest living target in front
+    if (pl.weapon !== 0 && pl.onFoot) {
+      let best = 0.55;
+      let bd = 26;
+      const ps = this.peds.list;
+      for (let i = 0; i < ps.length; i++) {
+        const p = ps[i];
+        if (!p.active || p.state === PS.Dead) continue;
+        const tx = p.x - ox;
+        const tz = p.z - oz;
+        const d = Math.hypot(tx, tz);
+        if (d > bd || d < 0.5) continue;
+        const dot = (tx * dx + tz * dz) / d;
+        const ang = Math.acos(clamp(dot, -1, 1));
+        if (ang < best) {
+          best = ang;
+          bd = d;
+          const l = d;
+          dx = tx / l;
+          dz = tz / l;
+        }
+      }
+      if (best < 0.55) {
+        pl.dx = dx;
+        pl.dz = dz;
+      }
+    }
+    if (pl.weapon === 0) {
+      if (!pl.onFoot) return;
+      // melee cone
+      const ps = this.peds.list;
+      for (let i = 0; i < ps.length; i++) {
+        const p = ps[i];
+        if (!p.active || p.state === PS.Dead) continue;
+        const tx = p.x - ox;
+        const tz = p.z - oz;
+        const d = Math.hypot(tx, tz);
+        if (d < 1.9 && (tx * dx + tz * dz) / (d || 1) > 0.3) {
+          this.peds.hurt(p, w.dmg, true, ox, oz);
+          this.particles.burst(PK.Spark, 3, p.x, p.y + 1.2, p.z, 2, 2, 0.2, 0.2, 0.04, 0xffffff);
+        }
+      }
+      return;
+    }
+    pl.ammo[pl.weapon] -= pl.ammo[pl.weapon] === Infinity ? 0 : 1;
+    const a = Math.atan2(dx, dz) + rand(-w.spread, w.spread);
+    const bx = Math.sin(a);
+    const bz = Math.cos(a);
+    const mx = ox + bx * (pl.onFoot ? 0.9 : 2.4);
+    const mz = oz + bz * (pl.onFoot ? 0.9 : 2.4);
+    this.bullets.fire(0, mx, this.py + (pl.onFoot ? 1.1 : 1.3), mz, bx, bz, w.speed, w.dmg, pl.weapon === 3);
+    this.particles.burst(PK.Spark, 3, mx, this.py + 1.2, mz, 3, 1, 0.1, 0.3, 0.05, 0xfff0a0);
+    this.shake(pl.weapon === 3 ? 0.35 : 0.06);
+    this.peds.scare(ox, oz, 16);
+    if (this.police.stars === 0) this.police.crime(0.0, ox, oz);
+    if (pl.weapon === 3) this.police.crime(0.25, ox, oz);
+  }
+
+  explosion(x: number, z: number, r: number, byPlayer: boolean): void {
+    const ps = this.particles;
+    const y = this.city.groundY(x, z) + 0.8;
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = rand(1, r * 1.3);
+      ps.spawn(PK.Fire, x, y, z, Math.cos(a) * sp, rand(1, 6), Math.sin(a) * sp, rand(0.4, 0.9), rand(0.8, 1.6), 2.6, 0xffc040);
+    }
+    ps.burst(PK.Smoke, 16, x, y + 0.5, z, r * 0.7, 3, 1.8, 1.0, 3.4, 0x34323f);
+    ps.burst(PK.Debris, 16, x, y, z, r * 1.3, 10, 1.2, 0.34, 0.2, 0x3a3844);
+    ps.burst(PK.Spark, 12, x, y, z, r * 1.6, 8, 0.6, 0.3, 0.06, 0xffe08a);
+    this.shake(Math.max(0.2, 1 - Math.hypot(x - this.px, z - this.pz) / 55));
+    // damage
+    const vs = this.vehicles.list;
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i];
+      if (!v.active || v.wreck) continue;
+      const d = Math.hypot(v.x - x, v.z - z);
+      if (d > r + 2) continue;
+      const k = 1 - d / (r + 2);
+      v.vx += ((v.x - x) / (d + 0.1)) * 9 * k;
+      v.vz += ((v.z - z) / (d + 0.1)) * 9 * k;
+      if (v.grounded && k > 0.4) {
+        v.vy = 5 * k;
+        v.grounded = false;
+      }
+      this.vehicles.damage(v, 90 * k, byPlayer);
+    }
+    const peds = this.peds.list;
+    for (let i = 0; i < peds.length; i++) {
+      const p = peds[i];
+      if (!p.active || p.state === PS.Dead) continue;
+      if (Math.hypot(p.x - x, p.z - z) < r) {
+        p.hp = 0;
+        this.peds.kill(p, byPlayer);
+      }
+    }
+    const dp = Math.hypot(this.px - x, this.pz - z);
+    if (!this.player.dead && dp < r) this.hurtPlayer(70 * (1 - dp / r));
+    this.peds.scare(x, z, 30);
+    if (byPlayer && dp < 60) this.police.crime(0.3, x, z);
+  }
+
+  // ----------------------------------------------------------------- camera
+  private updateCamera(dt: number): void {
+    const target = this.playerVeh && !this.player.onFoot ? this.playerVeh : null;
+    const tx = this.px + (target ? target.vx * 0.38 : this.player.vx * 0.2);
+    const tz = this.pz + (target ? target.vz * 0.38 : this.player.vz * 0.2);
+    const k = 1 - Math.exp(-6.5 * dt);
+    this.camX += (tx - this.camX) * k;
+    this.camZ += (tz - this.camZ) * k;
+    const speedZoom = target ? clamp(Math.abs(target.vF) / 40, 0, 1) * 0.22 : 0;
+    const want = this.zoomBase * (1 + speedZoom);
+    this.zoomCur += (want - this.zoomCur) * (1 - Math.exp(-4 * dt));
+  }
+
+  // ----------------------------------------------------------------- render
+  render(): void {
+    const r = this.renderer;
+    r.setZoom(this.zoomCur);
+    const sm = this.shakeMag * 7;
+    r.updateCamera(this.camX, 0, this.camZ, (Math.random() - 0.5) * sm, (Math.random() - 0.5) * sm);
+    U_player(this.px, this.py + 1, this.pz);
+    this.dayNight.shear(this.shear);
+    this.shadows.shx = this.shear.x;
+    this.shadows.shz = this.shear.z;
+    this.lightBudget = 42;
+
+    this.shadows.begin();
+    this.glow.begin();
+    this.beams.begin();
+    this.sprites.begin();
+
+    // static casters near the camera
+    const cs = this.city.casters;
+    const range = 46 * this.zoomCur + 24;
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (Math.abs(c.x - this.camX) > range + c.w || Math.abs(c.z - this.camZ) > range + c.d) continue;
+      this.shadows.add(c.x, this.casterY[i], c.z, c.w, c.d, c.h, 0);
+    }
+    this.vehicles.render();
+    this.peds.render(this.sprites, this.atlas);
+    const pl = this.player;
+    if (pl.onFoot && !pl.dead) {
+      pushHuman(this.sprites, this.atlas, this.atlas.humanBase(0), this.px, this.py, this.pz, pl.dx, pl.dz, pl.moving, Math.floor(pl.anim), pl.hitT > 0 ? 0.6 : 0);
+      this.shadows.add(this.px, this.py + 0.04, this.pz, 0.8, 0.8, 1.9, 0);
+    }
+    this.missions.fillBeams(this.time);
+    this.shadows.end();
+    this.glow.end();
+    this.beams.end();
+    this.sprites.end();
+
+    this.minimap.draw(this);
+    r.render();
+  }
+}
+
+import { U } from './render/materials';
+function U_player(x: number, y: number, z: number): void {
+  U.uPlayer.value.set(x, y, z);
+  U.uTime.value = performance.now() / 1000;
+}

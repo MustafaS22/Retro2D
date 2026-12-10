@@ -1,0 +1,275 @@
+import * as THREE from 'three';
+
+/** Uniforms shared (by reference) between every material so one write updates all. */
+export const U = {
+  uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3) },
+  uSunCol: { value: new THREE.Vector3(1.05, 1.0, 0.9) },
+  uShadowCol: { value: new THREE.Vector3(0.45, 0.4, 0.72) },
+  uGlow: { value: 0 },
+  uTime: { value: 0 },
+  uCamRight: { value: new THREE.Vector3(1, 0, 0) },
+  uCamUp: { value: new THREE.Vector3(0, 1, 0) },
+  uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
+  uPlayer: { value: new THREE.Vector3() },
+  uAtlas: { value: null as THREE.Texture | null },
+  uShadowTint: { value: new THREE.Vector3(0.18, 0.1, 0.4) },
+  uShadowAlpha: { value: 0.42 },
+};
+
+const BAYER = /* glsl */ `
+float bayer4(vec2 p){
+  vec2 q = mod(floor(p), 4.0);
+  float a = mod(q.x, 2.0), b = mod(q.y, 2.0);
+  float c = floor(q.x * 0.5), d = floor(q.y * 0.5);
+  float v = abs(a - b) * 8.0 + b * 4.0 + abs(c - d) * 2.0 + d;
+  return (v + 0.5) / 16.0;
+}`;
+
+const WORLD_VS = /* glsl */ `
+attribute vec3 aFx;
+varying vec3 vN; varying vec3 vCol; varying vec2 vUv; varying vec3 vFx; varying vec3 vW; varying vec3 vL; varying vec3 vInst;
+void main(){
+  vec4 p = vec4(position, 1.0);
+  vec3 n = normal;
+  vL = position;
+  #ifdef USE_INSTANCING
+    p = instanceMatrix * p;
+    n = mat3(instanceMatrix) * n;
+  #endif
+  vec4 w = modelMatrix * p;
+  vW = w.xyz;
+  vN = normalize(mat3(modelMatrix) * n);
+  vCol = color;
+  vUv = uv;
+  vFx = aFx;
+  #ifdef USE_INSTANCING_COLOR
+    vInst = instanceColor;
+  #else
+    vInst = vec3(1.0);
+  #endif
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+
+const WORLD_FS = /* glsl */ `
+uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uShadowCol;
+uniform float uGlow; uniform float uTime;
+uniform vec3 uCamRight; uniform vec3 uCamUp; uniform vec3 uCamFwd; uniform vec3 uPlayer;
+varying vec3 vN; varying vec3 vCol; varying vec2 vUv; varying vec3 vFx; varying vec3 vW; varying vec3 vL; varying vec3 vInst;
+${BAYER}
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main(){
+  #ifdef CUTAWAY
+    if (vW.y > 0.7) {
+      vec3 d = vW - uPlayer;
+      float sx = dot(d, uCamRight);
+      float sy = dot(d, uCamUp);
+      float sd = dot(d, uCamFwd);
+      float r = length(vec2(sx, sy * 0.9));
+      if (sd < -0.4 && r < 5.2) {
+        float k = 1.0 - smoothstep(2.6, 5.2, r);
+        if (!gl_FrontFacing) discard;
+        if (k > bayer4(gl_FragCoord.xy)) discard;
+      }
+    }
+  #endif
+  vec3 n = normalize(vN);
+  vec3 base = mix(vCol, vInst, clamp(vFx.z, 0.0, 1.0));
+  vec3 emis = vec3(0.0);
+  if (vFx.x > 0.5) {
+    vec2 c = floor(vUv);
+    vec2 f = fract(vUv);
+    float win = step(0.2, f.x) * step(f.x, 0.8) * step(0.22, f.y) * step(f.y, 0.78);
+    if (win > 0.5) {
+      float r = h21(c);
+      vec3 glass = mix(vec3(0.20, 0.28, 0.5), vec3(0.42, 0.62, 0.86), r);
+      float lit = step(0.52, h21(c + 7.3));
+      vec3 warm = mix(vec3(1.0, 0.84, 0.42), vec3(1.0, 0.58, 0.3), h21(c + 3.1));
+      base = glass * (1.0 - 0.35 * uGlow * (1.0 - lit));
+      emis = warm * lit * uGlow;
+    }
+  }
+  if (vFx.y > 0.5) {
+    if (vFx.y > 1.5) {
+      float ph = step(0.5, fract(uTime * 3.2));
+      float side = step(0.0, vL.x);
+      base = mix(vec3(1.0, 0.12, 0.12), vec3(0.25, 0.45, 1.0), abs(side - ph));
+      emis = base * 1.1;
+    } else {
+      emis = base * (0.28 + 0.9 * uGlow);
+    }
+  }
+  float ndl = dot(n, uSunDir);
+  float band = ndl > 0.5 ? 1.0 : (ndl > 0.12 ? 0.7 : (ndl > -0.3 ? 0.46 : 0.32));
+  vec3 light = mix(uShadowCol, uSunCol, band);
+  float ao = (abs(n.y) < 0.5 && vW.y < 1.0) ? 0.78 : 1.0;
+  vec3 col = base * light * ao + emis;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const SPRITE_VS = /* glsl */ `
+attribute vec4 aFrame; attribute vec4 aTint;
+uniform vec3 uCamRight;
+varying vec2 vUv; varying vec4 vTint;
+void main(){
+  vec3 c = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+  float sx = instanceMatrix[0][0];
+  float sy = instanceMatrix[1][1];
+  vec3 w = c + uCamRight * (position.x * sx) + vec3(0.0, 1.0, 0.0) * (position.y * sy);
+  vUv = aFrame.xy + uv * aFrame.zw;
+  vTint = aTint;
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+
+const SPRITE_FS = /* glsl */ `
+uniform sampler2D uAtlas; uniform vec3 uSunCol; uniform vec3 uShadowCol; uniform float uGlow;
+varying vec2 vUv; varying vec4 vTint;
+void main(){
+  vec4 t = texture2D(uAtlas, vUv);
+  if (t.a < 0.5) discard;
+  vec3 col = mix(t.rgb, vTint.rgb, vTint.a);
+  vec3 light = mix(uShadowCol, uSunCol, 0.72) + 0.12 * uGlow;
+  gl_FragColor = vec4(col * light, 1.0);
+}`;
+
+const PART_VS = /* glsl */ `
+attribute vec2 aP;
+uniform vec3 uCamRight; uniform vec3 uCamUp;
+varying vec3 vC; varying vec2 vP;
+void main(){
+  vec3 c = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+  float s = instanceMatrix[0][0];
+  vec3 w = c + (uCamRight * position.x + uCamUp * position.y) * s;
+  vC = instanceColor; vP = aP;
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+
+const PART_FS = /* glsl */ `
+uniform vec3 uSunCol; uniform vec3 uShadowCol;
+varying vec3 vC; varying vec2 vP;
+${BAYER}
+void main(){
+  if (vP.x < bayer4(gl_FragCoord.xy)) discard;
+  vec3 light = mix(uShadowCol, uSunCol, 0.7);
+  vec3 col = mix(vC * light, vC, vP.y);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const SHADOW_VS = /* glsl */ `
+void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }`;
+const SHADOW_FS = /* glsl */ `
+uniform vec3 uShadowTint; uniform float uShadowAlpha;
+void main(){ gl_FragColor = vec4(uShadowTint, uShadowAlpha); }`;
+
+const GLOW_VS = /* glsl */ `
+varying vec2 vUv; varying vec3 vC;
+void main(){ vUv = uv; vC = instanceColor; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }`;
+const GLOW_FS = /* glsl */ `
+uniform float uGlow;
+varying vec2 vUv; varying vec3 vC;
+void main(){
+  float v = 1.0 - length(vUv * 2.0 - 1.0);
+  v = floor(clamp(v, 0.0, 1.0) * 4.0) / 4.0;
+  gl_FragColor = vec4(vC * v * uGlow, 1.0);
+}`;
+
+const BEAM_VS = /* glsl */ `
+varying float vY; varying vec3 vC;
+void main(){ vY = position.y; vC = instanceColor; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }`;
+const BEAM_FS = /* glsl */ `
+uniform float uTime;
+varying float vY; varying vec3 vC;
+${BAYER}
+void main(){
+  float stripe = step(0.5, fract(vY * 7.0 - uTime * 1.6));
+  float a = (1.0 - vY) * (0.55 + 0.45 * stripe);
+  if (a < bayer4(gl_FragCoord.xy)) discard;
+  gl_FragColor = vec4(vC, 1.0);
+}`;
+
+export const BLIT_VS = /* glsl */ `
+void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+export const BLIT_FS = /* glsl */ `
+uniform sampler2D tColor; uniform sampler2D tDepth;
+uniform vec2 uRes; uniform float uScale; uniform float uEdge; uniform float uLevels;
+${BAYER}
+void main(){
+  vec2 px = floor(gl_FragCoord.xy / uScale);
+  vec2 t = 1.0 / uRes;
+  vec2 u0 = (px + 0.5) * t;
+  vec3 c = texture2D(tColor, u0).rgb;
+  float d = texture2D(tDepth, u0).r;
+  float dn = min(min(texture2D(tDepth, u0 + vec2(t.x, 0.0)).r, texture2D(tDepth, u0 - vec2(t.x, 0.0)).r),
+                 min(texture2D(tDepth, u0 + vec2(0.0, t.y)).r, texture2D(tDepth, u0 - vec2(0.0, t.y)).r));
+  float edge = step(uEdge, d - dn);
+  c = mix(c, c * vec3(0.34, 0.26, 0.52), edge * 0.92);
+  c += (bayer4(px) - 0.5) / uLevels * 0.85;
+  c = floor(c * uLevels + 0.5) / uLevels;
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+const shared = (...names: (keyof typeof U)[]): Record<string, THREE.IUniform> => {
+  const o: Record<string, THREE.IUniform> = {};
+  for (const n of names) o[n] = U[n] as THREE.IUniform;
+  return o;
+};
+
+export function makeWorldMaterial(cutaway: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: WORLD_VS,
+    fragmentShader: WORLD_FS,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    defines: cutaway ? { CUTAWAY: 1 } : {},
+    uniforms: shared('uSunDir', 'uSunCol', 'uShadowCol', 'uGlow', 'uTime', 'uCamRight', 'uCamUp', 'uCamFwd', 'uPlayer'),
+  });
+}
+
+export function makeSpriteMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: SPRITE_VS,
+    fragmentShader: SPRITE_FS,
+    side: THREE.DoubleSide,
+    uniforms: shared('uCamRight', 'uAtlas', 'uSunCol', 'uShadowCol', 'uGlow'),
+  });
+}
+
+export function makeParticleMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: PART_VS,
+    fragmentShader: PART_FS,
+    side: THREE.DoubleSide,
+    uniforms: shared('uCamRight', 'uCamUp', 'uSunCol', 'uShadowCol'),
+  });
+}
+
+export function makeShadowMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: SHADOW_VS,
+    fragmentShader: SHADOW_FS,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    uniforms: shared('uShadowTint', 'uShadowAlpha'),
+  });
+}
+
+export function makeGlowMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: GLOW_VS,
+    fragmentShader: GLOW_FS,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: shared('uGlow'),
+  });
+}
+
+export function makeBeamMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: BEAM_VS,
+    fragmentShader: BEAM_FS,
+    side: THREE.DoubleSide,
+    uniforms: shared('uTime'),
+  });
+}

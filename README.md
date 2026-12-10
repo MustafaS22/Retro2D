@@ -1,0 +1,104 @@
+# RETRO CITY — 3D-pixel-art crime/driving sandbox
+
+A playable, mobile-first top-down crime sandbox in the spirit of angled retro GTA games.
+Built with **Vite + TypeScript + Three.js** — no other runtime dependencies, no image assets
+(all sprites are generated procedurally on a canvas at startup).
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://localhost:5173  (also bound to your LAN, see below)
+npm run build      # typecheck (tsc --noEmit) + production bundle in dist/
+npm run preview    # serve the production build on port 4173
+```
+
+### Preview on your phone
+
+1. Put the phone and the computer on the **same Wi-Fi**.
+2. `npm run dev` (it is configured with `--host`). Vite prints a `Network:` URL such as
+   `http://192.168.1.23:5173/`.
+3. Open that URL in the phone's browser (Safari / Chrome). Rotate to landscape or play portrait.
+   On iOS use *Share → Add to Home Screen* for a full-screen, chrome-less launch.
+
+No Wi-Fi access (corporate network, firewall)? Either
+- run `npm run build && npm run preview` and expose it with a tunnel
+  (`npx cloudflared tunnel --url http://localhost:4173` or `npx localtunnel --port 4173`), or
+- upload the `dist/` folder to any static host (Netlify Drop, GitHub Pages, Cloudflare Pages…).
+  The build uses relative asset paths (`base: './'`), so it works from a sub-folder.
+
+## Controls
+
+| | Touch | Keyboard / mouse |
+|---|---|---|
+| Move / steer | floating thumbstick (left side) | `WASD` / arrows |
+| On foot | stick = walk in any direction | |
+| In a car | stick **X** = steer, **Y** = throttle/brake | `W` gas, `S` brake/reverse, `A`/`D` steer |
+| Gas / Brake buttons | `GAS` / `BRAKE` (appear in a car) | `W` / `S` / `Shift` |
+| Handbrake (drift) | — | `Space` |
+| Enter / exit vehicle | `ENTER` | `E` |
+| Attack / shoot | `FIRE` (hold) | `J` / `F` / left-click |
+| Switch weapon | `SWAP` | `Q` |
+| Camera distance | pinch (right half) or 🔍 button | mouse wheel or `Z` |
+| Debug: skip 3 h | — | `N` |
+
+Walk up to any car and press **ENTER** — occupied cars are car-jacked (the driver flees and
+the cops care). URL parameter `?time=22` starts the game at 22:00.
+
+## What's in the box
+
+* **Look** — the 3D scene (orthographic camera, ~53° pitch) is rendered into a ~250 px-tall
+  offscreen target and upscaled with nearest filtering at an *integer* scale. The camera is
+  snapped to whole render pixels so static geometry never shimmers. The upscale pass also draws
+  depth-edge outlines, ordered (Bayer) dithering and palette posterisation. Lighting is a custom
+  3-step toon shader whose shadows are tinted indigo/purple; building shadows are real-time
+  sheared boxes that follow the sun. Buildings in front of the player get a dithered cut-away.
+* **Mixed 3D + 2D** — roads, blocks, buildings (procedural lit windows, awnings, neon), ramps
+  and vehicles are 3D; pedestrians, police and trees are instanced camera-facing pixel sprites.
+* **World** — 7×7 block town: downtown towers, a park with a pond, a stunt park with a
+  table-top gap jump and kickers, a parking lot with a Pay 'n' Spray, traffic lights, lamps,
+  crosswalks, parked cars.
+* **Traffic AI** — cars follow right-hand lanes along an intersection graph, turn at junctions,
+  obey the signal cycle, keep distance, brake for pedestrians, panic when hit, reverse out when
+  stuck. Pedestrians walk a sidewalk graph, wait for the walk signal, flee from fast cars,
+  gunfire and explosions.
+* **Vehicles** — arcade handling with lateral grip, handbrake drift, 4 body types + taxi/police,
+  wheel steer/spin, ramps and air-time, collision damage, smoke → fire → explosion → wreck.
+* **Wanted level** — crimes add heat (stars 1-5). Police cars drive to your last *known*
+  position, officers chase on foot, shoot from 2★ (cars from 3★). Break line of sight and stay
+  hidden and the stars blink and cool off.
+* **Missions** (coloured beacons on the map/radar) — *Pizza Rush* (timed delivery),
+  *Big Air* (jump the gap), *Takedown* (wreck the pink sports car), plus the *Pay 'n' Spray*.
+* **Day/night** — a full cycle in ~5.6 real minutes: sunrise, day, golden sunset, night with lit
+  windows, neon, street-lamp pools, headlight pools and flashing police lights.
+* **HUD** — wanted stars, cash, in-game clock, rotating radar minimap, health/vehicle bars.
+
+## Performance notes
+
+* ~20 draw calls per frame: one merged static city mesh, one instanced mesh per vehicle type,
+  one for wheels, sprites, trees, shadows, light pools, particles, bullets, beams, signals.
+* Every pool (vehicles, pedestrians, particles, bullets, sprite instances) is preallocated;
+  the update/render loops write straight into typed arrays and reuse scratch objects — no
+  per-frame allocation of vectors/matrices/arrays.
+* The internal resolution is tiny (≈ 260×560 on a phone) so fill-rate is negligible, and an
+  adaptive governor lowers it further if frames run slow. DPR is capped at 2.
+* Entity caps: 96 vehicles, 90 pedestrians/cops, 480 particles, 96 bullets.
+
+## Layout
+
+```
+src/
+  main.ts            bootstrap + frame loop + adaptive resolution
+  game.ts            Game orchestrator, player, combat, camera, explosions
+  config.ts          world / camera constants
+  core/input.ts      keyboard + touch (floating stick, buttons, pinch, scroll/zoom suppression)
+  render/            pixelRenderer (low-res RT + blit/outline/dither), materials & shaders,
+                     builder (geometry), sprites (procedural atlas + batch), effects (particles,
+                     shadows, glow, beams, signals)
+  world/city.ts      layout, static mesh, colliders, ramps, sidewalk graph, signal timing
+  entities/          vehicle physics + procedural vehicle models
+  systems/           vehicles (traffic/police AI), peds, police (wanted), missions, bullets, daynight
+  ui/                hud, minimap
+```
+
+No audio yet (all feedback is visual).
