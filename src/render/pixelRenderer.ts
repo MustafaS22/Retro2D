@@ -37,6 +37,8 @@ export class PixelRenderer {
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.setClearColor(0x2d2548, 1);
+    this.renderer.info.autoReset = false;
+    this.renderer.domElement.style.imageRendering = 'pixelated';
     host.appendChild(this.renderer.domElement);
 
     this.blitMat = new THREE.ShaderMaterial({
@@ -50,6 +52,7 @@ export class PixelRenderer {
         uRes: { value: new THREE.Vector2(2, 2) },
         uScale: { value: 3 },
         uEdge: { value: 0.002 },
+        uEdgeSoft: { value: 0.001 },
         uLevels: { value: 14 },
       },
     });
@@ -72,7 +75,8 @@ export class PixelRenderer {
   }
 
   resize(cssW: number, cssH: number): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // 1 canvas pixel == 1 device pixel: any browser-side resample would blur the pixel art
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(cssW, cssH, false);
     const bw = this.renderer.domElement.width;
@@ -101,7 +105,6 @@ export class PixelRenderer {
     u.tDepth.value = depth;
     (u.uRes.value as THREE.Vector2).set(this.rtW, this.rtH);
     u.uScale.value = this.scale;
-    u.uEdge.value = 0.55 / (this.camera.far - this.camera.near);
     this.updateProjection();
   }
 
@@ -120,6 +123,11 @@ export class PixelRenderer {
     c.top = hh;
     c.bottom = -hh;
     c.updateProjectionMatrix();
+    // thresholds in world depth units: ground slope grows with pixel size, so scale the soft one with it
+    const range = c.far - c.near;
+    const u = this.blitMat.uniforms;
+    u.uEdge.value = 0.6 / range;
+    u.uEdgeSoft.value = (0.12 + this.pw * 1.0) / range;
   }
 
   /** Place the camera at `focus` (+ optional pixel-quantised shake) snapped to the pixel grid. */
@@ -140,6 +148,7 @@ export class PixelRenderer {
   render(): void {
     if (!this.rt) return;
     const r = this.renderer;
+    r.info.reset();
     r.setRenderTarget(this.rt);
     r.clear();
     r.render(this.scene, this.camera);

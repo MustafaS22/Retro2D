@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { CAM_YAW, ZOOM_LEVELS } from './config';
+import { CAM_YAW, LOW_END, ZOOM_LEVELS } from './config';
 import { Input, TouchControls } from './core/input';
 import { Drv, type Vehicle } from './entities/vehicle';
-import { BeamBatch, GlowBatch, Particles, PK, ShadowBatch, TrafficLights } from './render/effects';
+import { BeamBatch, DecalBatch, GlowBatch, Particles, PK, ShadowBatch, TrafficLights } from './render/effects';
 import { makeWorldMaterial } from './render/materials';
 import { PixelRenderer } from './render/pixelRenderer';
 import { SpriteAtlas, SpriteBatch, createSpriteMaterial } from './render/sprites';
@@ -69,6 +69,7 @@ export class Game {
   readonly sprites: SpriteBatch;
   readonly shadows = new ShadowBatch(620);
   readonly glow = new GlowBatch(760);
+  readonly skids = new DecalBatch(900);
   readonly beams = new BeamBatch(12);
   readonly particles = new Particles(480);
   readonly tlights: TrafficLights;
@@ -89,9 +90,15 @@ export class Game {
   pvz = 0;
   playerVeh: Vehicle | null = null;
   lightBudget = 0;
+  /** entity-count multiplier (1 = desktop, ~0.7 on phones, lowered further by the frame-time governor) */
+  density = LOW_END ? 0.7 : 1;
 
   private touch: TouchControls;
   private probe = new Probe();
+  private hitStopT = 0;
+  private flashT = 0;
+  private flashX = 0;
+  private flashZ = 0;
   private zoomIdx = 1;
   private zoomBase = 1.15;
   private zoomCur = 1.15;
@@ -125,6 +132,7 @@ export class Game {
     this.sprites = new SpriteBatch(220, smat);
     scene.add(this.sprites.mesh);
 
+    scene.add(this.skids.mesh);
     scene.add(this.shadows.mesh);
     scene.add(this.glow.mesh);
     scene.add(this.beams.mesh);
@@ -192,7 +200,28 @@ export class Game {
   }
 
   // ----------------------------------------------------------------- update
+  /** freeze the sim for a few frames on a hard impact (it keeps ticking at ~8% speed) */
+  hitStop(sec: number): void {
+    this.hitStopT = Math.max(this.hitStopT, sec);
+  }
+
+  /** bright 1-frame muzzle burst + forward sparks; the ground glow lasts a few frames */
+  muzzleFlash(x: number, y: number, z: number, dx: number, dz: number): void {
+    const ps = this.particles;
+    ps.spawn(PK.Fire, x, y, z, dx * 2, 0.2, dz * 2, 0.07, 0.95, 0.35, 0xfff4b0);
+    ps.spawn(PK.Spark, x + dx * 0.3, y, z + dz * 0.3, dx * 9, rand(-0.5, 1), dz * 9, 0.09, 0.32, 0.05, 0xffffff);
+    ps.spawn(PK.Spark, x, y, z, dx * 6 + dz * 2.5, rand(0, 1), dz * 6 - dx * 2.5, 0.08, 0.25, 0.04, 0xffe08a);
+    ps.spawn(PK.Spark, x, y, z, dx * 6 - dz * 2.5, rand(0, 1), dz * 6 + dx * 2.5, 0.08, 0.25, 0.04, 0xffe08a);
+    this.flashT = 0.07;
+    this.flashX = x;
+    this.flashZ = z;
+  }
+
   update(dt: number): void {
+    if (this.hitStopT > 0) {
+      this.hitStopT -= dt;
+      dt *= 0.08;
+    }
     this.time += dt;
     const inp = this.input;
     inp.poll();
@@ -295,7 +324,10 @@ export class Game {
       this.pushOutOfVehicles(dt);
     } else if (this.playerVeh) {
       const v = this.playerVeh;
-      v.steer = -inp.moveX;
+      // steering eases toward the input (fast in, faster out) so it feels responsive but never twitchy
+      const tgt = -inp.moveX;
+      const rate = Math.abs(tgt) > Math.abs(v.steer) || tgt * v.steer < 0 ? 11 : 16;
+      v.steer += (tgt - v.steer) * Math.min(1, dt * rate);
       const fwd = clamp(Math.max(inp.moveY, 0) + inp.gas, 0, 1);
       const back = clamp(Math.max(-inp.moveY, 0) + inp.brakeBtn, 0, 1);
       if (back > 0 && v.vF < 0.7 && fwd === 0) {
@@ -540,8 +572,8 @@ export class Game {
     const mx = ox + bx * (pl.onFoot ? 0.9 : 2.4);
     const mz = oz + bz * (pl.onFoot ? 0.9 : 2.4);
     this.bullets.fire(0, mx, this.py + (pl.onFoot ? 1.1 : 1.3), mz, bx, bz, w.speed, w.dmg, pl.weapon === 3);
-    this.particles.burst(PK.Spark, 3, mx, this.py + 1.2, mz, 3, 1, 0.1, 0.3, 0.05, 0xfff0a0);
-    this.shake(pl.weapon === 3 ? 0.35 : 0.06);
+    this.muzzleFlash(mx, this.py + (pl.onFoot ? 1.2 : 1.35), mz, bx, bz);
+    this.shake(pl.weapon === 3 ? 0.4 : pl.weapon === 2 ? 0.05 : 0.09);
     this.peds.scare(ox, oz, 16);
     if (this.police.stars === 0) this.police.crime(0.0, ox, oz);
     if (pl.weapon === 3) this.police.crime(0.25, ox, oz);
@@ -558,7 +590,9 @@ export class Game {
     ps.burst(PK.Smoke, 16, x, y + 0.5, z, r * 0.7, 3, 1.8, 1.0, 3.4, 0x34323f);
     ps.burst(PK.Debris, 16, x, y, z, r * 1.3, 10, 1.2, 0.34, 0.2, 0x3a3844);
     ps.burst(PK.Spark, 12, x, y, z, r * 1.6, 8, 0.6, 0.3, 0.06, 0xffe08a);
-    this.shake(Math.max(0.2, 1 - Math.hypot(x - this.px, z - this.pz) / 55));
+    const near = Math.max(0, 1 - Math.hypot(x - this.px, z - this.pz) / 55);
+    this.shake(Math.max(0.2, near));
+    if (near > 0.4) this.hitStop(0.09 * near);
     // damage
     const vs = this.vehicles.list;
     for (let i = 0; i < vs.length; i++) {
@@ -634,6 +668,10 @@ export class Game {
     if (pl.onFoot && !pl.dead) {
       pushHuman(this.sprites, this.atlas, this.atlas.humanBase(0), this.px, this.py, this.pz, pl.dx, pl.dz, pl.moving, Math.floor(pl.anim), pl.hitT > 0 ? 0.6 : 0);
       this.shadows.add(this.px, this.py + 0.04, this.pz, 0.8, 0.8, 1.9, 0);
+    }
+    if (this.flashT > 0) {
+      this.flashT -= 1 / 60;
+      this.glow.add(this.flashX, this.py + 0.5, this.flashZ, 6, 6, 0, 1.1, 0.9, 0.5);
     }
     this.missions.fillBeams(this.time);
     this.shadows.end();

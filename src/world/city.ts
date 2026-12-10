@@ -66,13 +66,14 @@ const GW = Math.ceil((WORLD + GOFF * 2) / CS);
 const C = {
   grass: 0x4c9a52,
   grassFar: 0x3d7d48,
-  road: 0x4b4a5e,
+  road: 0x383749,
+  gutter: 0x262535,
   yellow: 0xe7cf5a,
   white: 0xdadbe6,
-  sidewalk: 0x9c98b2,
-  curb: 0xb9b5cf,
-  lot: 0x7d7a92,
-  asphalt: 0x44435a,
+  sidewalk: 0xaaa6c4,
+  curb: 0xd2cfe6,
+  lot: 0x66637e,
+  asphalt: 0x3a3950,
   fence: 0x3c3656,
   path: 0xc4bca6,
   water: 0x3f78c8,
@@ -314,7 +315,18 @@ export class City {
       m.flat(k * P - HALF_ROAD, -HALF_ROAD, k * P + HALF_ROAD, WORLD + HALF_ROAD, 0.031, C.road);
     }
     this.roadMarkings(m);
-
+    // dark gutter strips along both road edges (between intersections only) give the curb a crisp base
+    for (let k = 0; k < NODES; k++) {
+      for (let s = 0; s < BLOCKS; s++) {
+        const a = s * P + HALF_ROAD;
+        const b = (s + 1) * P - HALF_ROAD;
+        for (const o of [-1, 1]) {
+          const e = k * P + o * (HALF_ROAD - 0.35);
+          m.flat(a, e - 0.35, b, e + 0.35, 0.045, C.gutter);
+          m.flat(e - 0.35, a, e + 0.35, b, 0.046, C.gutter);
+        }
+      }
+    }
     for (let bj = 0; bj < BLOCKS; bj++) {
       for (let bi = 0; bi < BLOCKS; bi++) this.buildBlock(m, bi, bj, rng);
     }

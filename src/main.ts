@@ -19,6 +19,17 @@ function boot(): void {
   window.addEventListener('orientationchange', () => setTimeout(resize, 120));
   (window as unknown as { __game: Game }).__game = game;
 
+  // ?debug shows live frame/draw-call/entity stats
+  let dbg: HTMLElement | null = null;
+  if (new URLSearchParams(location.search).has('debug')) {
+    dbg = document.createElement('pre');
+    dbg.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:20;margin:0;padding:4px 6px;font:11px monospace;color:#9f9;background:#000a;pointer-events:none';
+    document.body.appendChild(dbg);
+  }
+  let dbgT = 0;
+  let fpsAcc = 0;
+  let fpsN = 0;
+
   let last = performance.now();
   let slow = 0;
   let fastFrames = 0;
@@ -33,6 +44,18 @@ function boot(): void {
     const steps = dt > 0.022 ? 2 : 1;
     for (let i = 0; i < steps; i++) game.update(dt / steps);
     game.render();
+    if (dbg) {
+      fpsAcc += raw;
+      fpsN++;
+      dbgT += raw;
+      if (dbgT > 0.5) {
+        const i = game.renderer.renderer.info;
+        dbg.textContent = `${Math.round(fpsN / fpsAcc)} fps  rt ${game.renderer.rtW}x${game.renderer.rtH} x${game.renderer.scale}\ncalls ${i.render.calls}  tris ${i.render.triangles}\ngeo ${i.memory.geometries}  tex ${i.memory.textures}  prog ${i.programs?.length ?? 0}\nveh ${game.vehicles.list.filter((v) => v.active).length}  peds ${game.peds.count}  dens ${game.density.toFixed(2)}`;
+        dbgT = 0;
+        fpsAcc = 0;
+        fpsN = 0;
+      }
+    }
 
     // adaptive resolution: drop the internal pixel grid if the device cannot keep up
     frames++;
@@ -41,6 +64,7 @@ function boot(): void {
       else slow = Math.max(0, slow - 1);
       if (slow > 70 && game.renderer.targetShort > 150) {
         game.renderer.targetShort -= 30;
+        game.density = Math.max(0.5, game.density * 0.85);
         slow = 0;
         resize();
       }

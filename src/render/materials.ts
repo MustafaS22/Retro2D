@@ -186,11 +186,29 @@ void main(){
   gl_FragColor = vec4(vC, 1.0);
 }`;
 
+const DECAL_VS = /* glsl */ `
+void main(){ gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }`;
+const DECAL_FS = /* glsl */ `
+uniform vec3 uShadowTint;
+void main(){ gl_FragColor = vec4(uShadowTint * 0.35, 0.62); }`;
+
+/** flat dark tire-mark decals */
+export function makeDecalMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: DECAL_VS,
+    fragmentShader: DECAL_FS,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: shared('uShadowTint'),
+  });
+}
+
 export const BLIT_VS = /* glsl */ `
 void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 export const BLIT_FS = /* glsl */ `
 uniform sampler2D tColor; uniform sampler2D tDepth;
-uniform vec2 uRes; uniform float uScale; uniform float uEdge; uniform float uLevels;
+uniform vec2 uRes; uniform float uScale; uniform float uEdge; uniform float uEdgeSoft; uniform float uLevels;
 ${BAYER}
 void main(){
   vec2 px = floor(gl_FragCoord.xy / uScale);
@@ -200,8 +218,12 @@ void main(){
   float d = texture2D(tDepth, u0).r;
   float dn = min(min(texture2D(tDepth, u0 + vec2(t.x, 0.0)).r, texture2D(tDepth, u0 - vec2(t.x, 0.0)).r),
                  min(texture2D(tDepth, u0 + vec2(0.0, t.y)).r, texture2D(tDepth, u0 - vec2(0.0, t.y)).r));
-  float edge = step(uEdge, d - dn);
-  c = mix(c, c * vec3(0.34, 0.26, 0.52), edge * 0.92);
+  float dd = d - dn;
+  float edge = step(uEdge, dd);
+  // soft outline: low steps such as curbs and road edges, so the street grid reads clearly
+  float soft = step(uEdgeSoft, dd) * (1.0 - edge);
+  c = mix(c, c * vec3(0.30, 0.22, 0.50), edge * 0.94);
+  c = mix(c, c * vec3(0.55, 0.45, 0.72), soft * 0.85);
   c += (bayer4(px) - 0.5) / uLevels * 0.85;
   c = floor(c * uLevels + 0.5) / uLevels;
   gl_FragColor = vec4(c, 1.0);
@@ -213,7 +235,14 @@ const shared = (...names: (keyof typeof U)[]): Record<string, THREE.IUniform> =>
   return o;
 };
 
+const worldCache: Record<string, THREE.ShaderMaterial> = {};
+/** One shared program/material per variant: every instanced mesh reuses it. */
 export function makeWorldMaterial(cutaway: boolean): THREE.ShaderMaterial {
+  const key = cutaway ? 'cut' : 'plain';
+  return (worldCache[key] ??= buildWorldMaterial(cutaway));
+}
+
+function buildWorldMaterial(cutaway: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: WORLD_VS,
     fragmentShader: WORLD_FS,

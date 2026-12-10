@@ -9,6 +9,8 @@ import { clamp, rand, wrapPi } from '../util/math';
 import type { Game } from '../game';
 
 export const MAX_VEH = 96;
+const DIX = [1, -1, 0, 0];
+const DIZ = [0, 0, 1, -1];
 const PAINTS = [0xd8453a, 0x3a7ad8, 0xe8e8f0, 0x2a2a38, 0x2fa86a, 0xe0b030, 0x8a4ad0, 0xe07a2a, 0x7a8aa0, 0xd84a9a];
 
 function hexR(h: number): number {
@@ -202,7 +204,7 @@ export class VehicleManager {
     // parked cars
     let parked = 0;
     for (const sp of city.parkSpots) {
-      if (parked >= 46) break;
+      if (parked >= Math.round(46 * g.density)) break;
       if (Math.hypot(sp.x - city.startCar.x, sp.z - city.startCar.z) < 11) continue;
       const r = Math.random();
       const v = this.spawn(r < 0.55 ? VT.Sedan : r < 0.75 ? VT.Sport : r < 0.9 ? VT.Van : VT.Taxi, sp.x, sp.z, sp.yaw + (Math.random() < 0.04 ? Math.PI : 0));
@@ -219,7 +221,7 @@ export class VehicleManager {
     // the player's starter car
     const s = city.startCar;
     this.spawn(VT.Sport, s.x, s.z, s.yaw, 0xe0b030);
-    for (let i = 0; i < 26; i++) this.spawnTraffic(35, 400);
+    for (let i = 0, n = Math.round(26 * g.density); i < n; i++) this.spawnTraffic(35, 400);
   }
 
   // ----------------------------------------------------------------- update
@@ -252,6 +254,7 @@ export class VehicleManager {
       v.drive(dt);
       this.vertical(v, dt);
       this.collideStatic(v);
+      this.wheelFx(v, dt);
       if (v.burning || v.hp < v.maxHp * 0.6) this.emitSmoke(v, dt);
       if (v.burning && !v.wreck) {
         v.burnT -= dt;
@@ -288,6 +291,53 @@ export class VehicleManager {
     }
   }
 
+  /** skid marks + tire smoke while sliding, exhaust puffs while accelerating (only near the camera) */
+  private wheelFx(v: Vehicle, dt: number): void {
+    const g = this.game;
+    const dx = v.x - g.px;
+    const dz = v.z - g.pz;
+    if (dx * dx + dz * dz > 1600 || v.wreck) return;
+    const T = v.t;
+    const sy = Math.sin(v.yaw);
+    const cy = Math.cos(v.yaw);
+    const sp = Math.abs(v.vF);
+    const sliding = v.grounded && sp > 3.5 && (v.slip > 2.6 || (v.handbrake && sp > 5) || (v.brake > 0.7 && v.vF > 10));
+    if (sliding) {
+      const mx = v.x - sy * T.wheelZ;
+      const mz = v.z - cy * T.wheelZ;
+      const moved = (mx - v.skidX) ** 2 + (mz - v.skidZ) ** 2;
+      if (moved > 0.4) {
+        const ok = moved < 9; // a jump in position means a fresh slide: do not draw a long streak
+        if (ok) {
+          const len = Math.sqrt(moved) + 0.25;
+          const yaw = Math.atan2(v.vx, v.vz);
+          for (let s = -1; s <= 1; s += 2) {
+            const wx = mx + cy * T.wheelX * s;
+            const wz = mz - sy * T.wheelX * s;
+            g.skids.add((wx + (v.skidX + cy * T.wheelX * s)) * 0.5, v.y + 0.07, (wz + (v.skidZ - sy * T.wheelX * s)) * 0.5, 0.3, len, yaw);
+          }
+        }
+        v.skidX = mx;
+        v.skidZ = mz;
+      }
+      v.fxT -= dt;
+      if (v.fxT <= 0) {
+        v.fxT = 0.06;
+        g.particles.spawn(PK.Smoke, v.x - sy * T.wheelZ + rand(-0.5, 0.5), v.y + 0.25, v.z - cy * T.wheelZ + rand(-0.5, 0.5), rand(-0.4, 0.4), rand(0.5, 1.2), rand(-0.4, 0.4), 0.55, 0.3, 0.95, 0xcfcde0);
+      }
+    } else {
+      v.skidX = v.x - sy * T.wheelZ;
+      v.skidZ = v.z - cy * T.wheelZ;
+      if (v.drv !== Drv.None && v.throttle > 0.4 && v.grounded && sp < T.maxSpeed * 0.9) {
+        v.fxT -= dt;
+        if (v.fxT <= 0) {
+          v.fxT = 0.16;
+          g.particles.spawn(PK.Smoke, v.x - sy * (T.len * 0.5 + 0.1) + cy * 0.5, v.y + 0.35, v.z - cy * (T.len * 0.5 + 0.1) - sy * 0.5, -sy * 0.8 + rand(-0.2, 0.2), rand(0.4, 0.8), -cy * 0.8 + rand(-0.2, 0.2), 0.45, 0.18, 0.5, 0x9b99ad);
+        }
+      }
+    }
+  }
+
   private maintain(): void {
     const g = this.game;
     let ai = 0;
@@ -295,7 +345,7 @@ export class VehicleManager {
       const v = this.list[i];
       if (v.active && v.drv === Drv.Ai && !v.wreck) ai++;
     }
-    const want = 26;
+    const want = Math.round(26 * g.density);
     if (ai < want) {
       // a few patrol cars mix into normal traffic when there is no heat
       const patrol = g.police.stars === 0 && Math.random() < 0.07;
@@ -309,7 +359,7 @@ export class VehicleManager {
     const gy = city.groundY(v.x, v.z);
     if (v.grounded) {
       const dy = gy - v.y;
-      if (dy < -0.3) {
+      if (dy < -0.55) {
         v.grounded = false;
         v.vy = clamp(v.lastVy, -6, 14);
       } else {
@@ -380,7 +430,10 @@ export class VehicleManager {
           v.hitCool = 0.3;
           this.damage(v, (impact - 5) * 1.5, false);
           this.game.particles.burst(PK.Spark, 5, ox, v.y + 0.7, oz, 4, 3, 0.3, 0.2, 0.04, 0xffe08a);
-          if (v === this.game.playerVeh) this.game.shake(Math.min(1, impact / 18));
+          if (v === this.game.playerVeh) {
+            this.game.shake(Math.min(1, impact / 16));
+            if (impact > 9) this.game.hitStop(0.035 + Math.min(0.07, impact * 0.003));
+          }
           if (v.drv === Drv.Ai && impact > 6) v.panic = 3;
         }
       }
@@ -441,7 +494,8 @@ export class VehicleManager {
             this.damage(b, (imp - 4) * 1.4 * (ma / mb), a === this.game.playerVeh);
             this.game.particles.burst(PK.Spark, 6, (ax + bx) / 2, a.y + 0.8, (az + bz) / 2, 5, 4, 0.3, 0.22, 0.04, 0xffe08a);
             if (byPlayer) {
-              this.game.shake(Math.min(1, imp / 16));
+              this.game.shake(Math.min(1, imp / 14));
+              if (imp > 9) this.game.hitStop(0.04 + Math.min(0.07, imp * 0.003));
               const other = a === this.game.playerVeh ? b : a;
               if (other.drv === Drv.Police && imp > 5) this.game.police.crime(0.3, other.x, other.z);
             }
@@ -500,43 +554,56 @@ export class VehicleManager {
 
   // --------------------------------------------------------------------- AI
   private chooseNext(v: Vehicle, towardI: number, towardJ: number, useTarget: boolean): void {
-    const dxI = v.ti - v.fi;
-    const dzJ = v.tj - v.fj;
+    const sdx = v.ti - v.fi;
+    const sdz = v.tj - v.fj;
     let bi = -1;
     let bj = -1;
     if (useTarget) {
-      // greedy Manhattan step toward the target node, never a U-turn
+      // greedy Manhattan step toward the target node, never a U-turn, prefer going straight
       const di = towardI - v.ti;
       const dj = towardJ - v.tj;
-      const opts: number[] = [];
-      if (di !== 0) opts.push(v.ti + Math.sign(di), v.tj);
-      if (dj !== 0) opts.push(v.ti, v.tj + Math.sign(dj));
-      for (let k = 0; k < opts.length; k += 2) {
-        if (opts[k] === v.fi && opts[k + 1] === v.fj) continue;
-        // prefer continuing straight when it is also an improving move
-        if (bi < 0 || (opts[k] - v.ti === dxI && opts[k + 1] - v.tj === dzJ)) {
-          bi = opts[k];
-          bj = opts[k + 1];
+      for (let k = 0; k < 2; k++) {
+        let ni: number;
+        let nj: number;
+        if (k === 0) {
+          if (di === 0) continue;
+          ni = v.ti + Math.sign(di);
+          nj = v.tj;
+        } else {
+          if (dj === 0) continue;
+          ni = v.ti;
+          nj = v.tj + Math.sign(dj);
+        }
+        if (ni === v.fi && nj === v.fj) continue;
+        if (bi < 0 || (ni - v.ti === sdx && nj - v.tj === sdz)) {
+          bi = ni;
+          bj = nj;
         }
       }
     }
     if (bi < 0) {
-      const c: number[] = [];
-      const cand: [number, number][] = [[v.ti + 1, v.tj], [v.ti - 1, v.tj], [v.ti, v.tj + 1], [v.ti, v.tj - 1]];
-      for (const [i, j] of cand) {
-        if (i < 0 || j < 0 || i >= NODES || j >= NODES) continue;
-        if (i === v.fi && j === v.fj) continue;
-        const straight = i - v.ti === dxI && j - v.tj === dzJ;
-        const w = straight ? 5 : 2;
-        for (let k = 0; k < w; k++) c.push(i * 100 + j);
+      // weighted random neighbour: straight x5, turns x2, no U-turn
+      let total = 0;
+      for (let k = 0; k < 4; k++) {
+        const ni = v.ti + DIX[k];
+        const nj = v.tj + DIZ[k];
+        if (ni < 0 || nj < 0 || ni >= NODES || nj >= NODES || (ni === v.fi && nj === v.fj)) continue;
+        total += DIX[k] === sdx && DIZ[k] === sdz ? 5 : 2;
       }
-      if (c.length === 0) {
+      if (total === 0) {
         bi = v.fi;
         bj = v.fj;
       } else {
-        const pick = c[Math.floor(Math.random() * c.length)];
-        bi = Math.floor(pick / 100);
-        bj = pick % 100;
+        let r = Math.random() * total;
+        for (let k = 0; k < 4; k++) {
+          const ni = v.ti + DIX[k];
+          const nj = v.tj + DIZ[k];
+          if (ni < 0 || nj < 0 || ni >= NODES || nj >= NODES || (ni === v.fi && nj === v.fj)) continue;
+          r -= DIX[k] === sdx && DIZ[k] === sdz ? 5 : 2;
+          bi = ni;
+          bj = nj;
+          if (r <= 0) break;
+        }
       }
     }
     v.ni = bi;
@@ -548,19 +615,16 @@ export class VehicleManager {
   private snap(v: Vehicle, destI: number, destJ: number, useDest: boolean): void {
     const ci = clamp(Math.round(v.x / P), 0, NODES - 1);
     const cj = clamp(Math.round(v.z / P), 0, NODES - 1);
-    // choose the edge whose lane is closest and roughly aligned with heading
     let best = 1e9;
     let bi = ci;
     let bj = cj;
     const sy = Math.sin(v.yaw);
     const cy = Math.cos(v.yaw);
-    const cand: [number, number][] = [[ci + 1, cj], [ci - 1, cj], [ci, cj + 1], [ci, cj - 1]];
-    for (const [i, j] of cand) {
+    for (let k = 0; k < 4; k++) {
+      const i = ci + DIX[k];
+      const j = cj + DIZ[k];
       if (i < 0 || j < 0 || i >= NODES || j >= NODES) continue;
-      const dx = i - ci;
-      const dz = j - cj;
-      const align = dx * sy + dz * cy;
-      let score = -align * 20;
+      let score = -(DIX[k] * sy + DIZ[k] * cy) * 20;
       if (useDest) score += Math.abs(i - destI) + Math.abs(j - destJ);
       if (score < best) {
         best = score;

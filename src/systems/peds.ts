@@ -305,7 +305,7 @@ export class PedManager {
             p.shootT = rand(0.7, 1.5) * (pol.stars >= 4 ? 0.65 : 1);
             const a = Math.atan2(g.px - p.x, g.pz - p.z) + rand(-0.12, 0.12);
             g.bullets.fire(1, p.x, p.y + 1.1, p.z, Math.sin(a), Math.cos(a), 36, 7);
-            g.particles.burst(PK.Spark, 2, p.x + Math.sin(a) * 0.8, p.y + 1.2, p.z + Math.cos(a) * 0.8, 2, 1, 0.12, 0.25, 0.05, 0xfff0a0);
+            g.muzzleFlash(p.x + Math.sin(a) * 0.8, p.y + 1.2, p.z + Math.cos(a) * 0.8, Math.sin(a), Math.cos(a));
           }
           if (d < 1.6 && p.meleeT <= 0 && g.player.onFoot) {
             p.meleeT = 0.75;
@@ -401,7 +401,7 @@ export class PedManager {
         if (d2 > 140 * 140) p.active = false;
       } else if (p.kind === 1 && g.police.stars === 0 && d2 > 70 * 70) p.active = false;
     }
-    const want = 56;
+    const want = Math.round(56 * g.density);
     for (let k = 0; k < 3 && civ < want; k++) {
       const node = Math.floor(Math.random() * c.pedNodeCount);
       if (!c.pedOk[node]) continue;
@@ -415,7 +415,7 @@ export class PedManager {
     const g = this.game;
     const c = g.city;
     let n = 0;
-    for (let tries = 0; tries < 400 && n < 52; tries++) {
+    for (let tries = 0; tries < 400 && n < Math.round(52 * g.density); tries++) {
       const node = Math.floor(Math.random() * c.pedNodeCount);
       if (!c.pedOk[node]) continue;
       if (Math.hypot(c.pedX[node] - g.px, c.pedZ[node] - g.pz) < 14) continue;

@@ -64,6 +64,11 @@ export class Vehicle {
   parked = false;
   seen = false;
   flip = 0;
+  /** lateral slip speed measured before grip is applied (drives skid marks) */
+  slip = 0;
+  skidX = 0;
+  skidZ = 0;
+  fxT = 0;
 
   get t(): VType {
     return VTYPES[this.type];
@@ -139,12 +144,18 @@ export class Vehicle {
           const f = (this.drv === Drv.None ? 7 : 2.4) * dt;
           vF = Math.abs(vF) < f ? 0 : vF - Math.sign(vF) * f;
         }
-        vF -= vF * 0.04 * dt;
-        const grip = this.handbrake ? 1.4 : 9;
-        vL *= Math.exp(-grip * dt);
-        const sp = clamp(Math.abs(vF) / 5, 0, 1);
-        const hs = 1 / (1 + Math.abs(vF) * 0.03);
-        const rate = this.steer * T.steer * sp * hs * (this.handbrake ? 1.5 : 1) * (vF >= 0 ? 1 : -1);
+        vF -= vF * 0.035 * dt;
+        this.slip = Math.abs(vL);
+        // grip fades with speed so fast cars slide a little in corners; the handbrake breaks the rear loose
+        const sf = clamp(Math.abs(vF) / T.maxSpeed, 0, 1);
+        const grip = this.handbrake ? 1.3 : T.grip * (1 - 0.42 * sf);
+        const lost = vL * (1 - Math.exp(-grip * dt));
+        vL -= lost;
+        // some of the scrubbed sideways speed stays as forward drive, so drifts carry momentum
+        vF += Math.abs(lost) * 0.35 * Math.sign(vF || 1);
+        const sp = clamp(Math.abs(vF) / 3.2, 0, 1);
+        const hs = 1 / (1 + Math.abs(vF) * 0.024);
+        const rate = this.steer * T.steer * sp * hs * (this.handbrake ? 1.65 : 1) * (vF >= 0 ? 1 : -1);
         this.yaw += rate * dt;
         if (this.handbrake) vF *= Math.exp(-0.5 * dt);
       }

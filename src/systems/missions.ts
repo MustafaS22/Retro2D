@@ -120,11 +120,12 @@ export class Missions {
 
   update(dt: number): void {
     const g = this.game;
-    for (const m of this.markers) if (m.cooldown > 0) m.cooldown -= dt;
+    for (let i = 0; i < this.markers.length; i++) if (this.markers[i].cooldown > 0) this.markers[i].cooldown -= dt;
     const px = g.px;
     const pz = g.pz;
     if (this.active < 0) {
-      for (const m of this.markers) {
+      for (let mi = 0; mi < this.markers.length; mi++) {
+        const m = this.markers[mi];
         if (m.cooldown > 0) continue;
         const d = Math.hypot(m.x - px, m.z - pz);
         if (m.kind === 3) {
@@ -187,7 +188,8 @@ export class Missions {
 
   fillBeams(time: number): void {
     const g = this.game;
-    for (const m of this.markers) {
+    for (let mi = 0; mi < this.markers.length; mi++) {
+      const m = this.markers[mi];
       if (m.cooldown > 0) continue;
       if (this.active >= 0 && m.kind !== 3) continue;
       g.beams.add(m.x, 0.3, m.z, 1.6 + Math.sin(time * 4) * 0.15, 15, m.color);

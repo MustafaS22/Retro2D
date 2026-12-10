@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CURB_H } from '../config';
 import type { City } from '../world/city';
 import { MeshBuilder } from './builder';
-import { makeBeamMaterial, makeGlowMaterial, makeParticleMaterial, makeShadowMaterial, makeWorldMaterial } from './materials';
+import { makeBeamMaterial, makeDecalMaterial, makeGlowMaterial, makeParticleMaterial, makeShadowMaterial, makeWorldMaterial } from './materials';
 
 export const enum PK {
   Smoke = 0,
@@ -292,6 +292,52 @@ export class GlowBatch {
     this.mesh.count = this.n;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.colAttr.needsUpdate = true;
+  }
+}
+
+/** Ring buffer of flat tire-mark quads: one draw call, written in place, never reallocated. */
+export class DecalBatch {
+  readonly mesh: THREE.InstancedMesh;
+  private arr: Float32Array;
+  private head = 0;
+  private n = 0;
+
+  constructor(readonly cap = 900) {
+    const g = new THREE.PlaneGeometry(1, 1);
+    g.rotateX(-Math.PI / 2);
+    this.mesh = new THREE.InstancedMesh(g, makeDecalMaterial(), cap);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.arr = this.mesh.instanceMatrix.array as Float32Array;
+    this.mesh.count = 0;
+  }
+
+  add(x: number, y: number, z: number, w: number, len: number, yaw: number): void {
+    const a = this.arr;
+    const o = this.head * 16;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    a[o] = c * w;
+    a[o + 1] = 0;
+    a[o + 2] = -s * w;
+    a[o + 3] = 0;
+    a[o + 4] = 0;
+    a[o + 5] = 1;
+    a[o + 6] = 0;
+    a[o + 7] = 0;
+    a[o + 8] = s * len;
+    a[o + 9] = 0;
+    a[o + 10] = c * len;
+    a[o + 11] = 0;
+    a[o + 12] = x;
+    a[o + 13] = y;
+    a[o + 14] = z;
+    a[o + 15] = 1;
+    this.head = (this.head + 1) % this.cap;
+    if (this.n < this.cap) this.n++;
+    this.mesh.count = this.n;
+    this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
 

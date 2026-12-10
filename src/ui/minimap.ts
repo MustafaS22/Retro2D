@@ -86,7 +86,8 @@ export class Minimap {
     }
     // mission blips (clamped to the ring)
     const mk = game.missions;
-    for (const m of mk.markers) {
+    for (let mi = 0; mi < mk.markers.length; mi++) {
+      const m = mk.markers[mi];
       if (m.cooldown > 0) continue;
       if (mk.active >= 0 && m.kind !== 3) continue;
       this.blip(g, m.x - px, m.z - pz, m.color);
@@ -126,12 +127,22 @@ export class Minimap {
       x = (dx / d) * lim;
       z = (dz / d) * lim;
     }
-    g.fillStyle = '#' + col.toString(16).padStart(6, '0');
+    g.fillStyle = hexStr(col);
     g.fillRect(Math.round(x) - 3, Math.round(z) - 3, 6, 6);
     g.strokeStyle = '#1b1536';
     g.lineWidth = 1;
     g.strokeRect(Math.round(x) - 3.5, Math.round(z) - 3.5, 7, 7);
   }
+}
+
+const hexCache = new Map<number, string>();
+function hexStr(c: number): string {
+  let s = hexCache.get(c);
+  if (!s) {
+    s = '#' + c.toString(16).padStart(6, '0');
+    hexCache.set(c, s);
+  }
+  return s;
 }
 
 function ROAD(): number {

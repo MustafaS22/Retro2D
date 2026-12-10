@@ -13,7 +13,7 @@ export class Hud {
   private toastEl = document.getElementById('toast')!;
   private wasted = document.getElementById('wasted')!;
   private hint = document.getElementById('hint')!;
-  private last = { clock: '', stars: -1, cash: -1, weapon: '', hp: -1, car: -2, obj: '', search: false, driving: false };
+  private last = { clock: -1, wkey: -1, okey: -1, stars: -1, cash: -1, weapon: '', hp: -1, car: -2, search: false, driving: false };
   private toastT = 0;
   private hintT = 14;
 
@@ -36,10 +36,10 @@ export class Hud {
 
   update(g: Game, dt: number): void {
     const l = this.last;
-    const clock = g.dayNight.clock();
-    if (clock !== l.clock) {
-      l.clock = clock;
-      this.clock.textContent = clock;
+    const minute = (g.dayNight.hour * 60) | 0;
+    if (minute !== l.clock) {
+      l.clock = minute;
+      this.clock.textContent = g.dayNight.clock();
     }
     if (g.police.stars !== l.stars) {
       l.stars = g.police.stars;
@@ -54,10 +54,10 @@ export class Hud {
       l.cash = g.cash;
       this.cash.textContent = '$' + g.cash.toLocaleString('en-US');
     }
-    const w = g.player.weaponLabel();
-    if (w !== l.weapon) {
-      l.weapon = w;
-      this.weapon.textContent = w;
+    const wkey = g.player.weapon * 100000 + (Number.isFinite(g.player.ammo[g.player.weapon]) ? g.player.ammo[g.player.weapon] : 99999);
+    if (wkey !== l.wkey) {
+      l.wkey = wkey;
+      this.weapon.textContent = g.player.weaponLabel();
     }
     const hp = Math.round((g.player.hp / g.player.maxHp) * 20);
     if (hp !== l.hp) {
@@ -77,9 +77,10 @@ export class Hud {
         this.carFill.style.width = `${Math.max(0, (c / 20) * 100)}%`;
       }
     }
-    const obj = g.missions.objectiveText();
-    if (obj !== l.obj) {
-      l.obj = obj;
+    const okey = g.missions.active < 0 ? -1 : g.missions.active * 1000 + Math.ceil(g.missions.timer);
+    if (okey !== l.okey) {
+      l.okey = okey;
+      const obj = g.missions.objectiveText();
       this.objective.innerHTML = obj;
       this.objective.classList.toggle('on', obj !== '');
     }

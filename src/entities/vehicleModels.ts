@@ -17,6 +17,8 @@ export interface VType {
   accel: number;
   brake: number;
   steer: number;
+  /** lateral grip: lower = driftier */
+  grip: number;
   mass: number;
   hp: number;
   wheelX: number;
@@ -25,11 +27,11 @@ export interface VType {
 }
 
 export const VTYPES: VType[] = [
-  { name: 'Sedan', len: 4.4, wid: 1.9, maxSpeed: 25, accel: 15, brake: 26, steer: 2.5, mass: 1.0, hp: 100, wheelX: 0.85, wheelZ: 1.4, smokeY: 1.0 },
-  { name: 'Sport', len: 4.2, wid: 1.85, maxSpeed: 34, accel: 23, brake: 30, steer: 2.7, mass: 0.9, hp: 85, wheelX: 0.82, wheelZ: 1.35, smokeY: 0.8 },
-  { name: 'Van', len: 5.0, wid: 2.0, maxSpeed: 20, accel: 10, brake: 22, steer: 2.0, mass: 1.7, hp: 140, wheelX: 0.9, wheelZ: 1.6, smokeY: 1.9 },
-  { name: 'Police', len: 4.5, wid: 1.95, maxSpeed: 31, accel: 21, brake: 28, steer: 2.6, mass: 1.15, hp: 115, wheelX: 0.87, wheelZ: 1.45, smokeY: 1.0 },
-  { name: 'Taxi', len: 4.4, wid: 1.9, maxSpeed: 25, accel: 15, brake: 26, steer: 2.5, mass: 1.0, hp: 100, wheelX: 0.85, wheelZ: 1.4, smokeY: 1.0 },
+  { name: 'Sedan', len: 4.4, wid: 1.9, maxSpeed: 25, accel: 16, brake: 26, steer: 2.9, grip: 8.5, mass: 1.0, hp: 100, wheelX: 0.85, wheelZ: 1.4, smokeY: 1.0 },
+  { name: 'Sport', len: 4.2, wid: 1.85, maxSpeed: 35, accel: 25, brake: 31, steer: 3.2, grip: 6.2, mass: 0.85, hp: 85, wheelX: 0.82, wheelZ: 1.35, smokeY: 0.8 },
+  { name: 'Van', len: 5.0, wid: 2.0, maxSpeed: 20, accel: 9, brake: 20, steer: 2.1, grip: 10.5, mass: 1.8, hp: 140, wheelX: 0.9, wheelZ: 1.6, smokeY: 1.9 },
+  { name: 'Police', len: 4.5, wid: 1.95, maxSpeed: 32, accel: 22, brake: 29, steer: 3.0, grip: 7.2, mass: 1.15, hp: 115, wheelX: 0.87, wheelZ: 1.45, smokeY: 1.0 },
+  { name: 'Taxi', len: 4.4, wid: 1.9, maxSpeed: 25, accel: 16, brake: 26, steer: 2.9, grip: 8.5, mass: 1.0, hp: 100, wheelX: 0.85, wheelZ: 1.4, smokeY: 1.0 },
 ];
 
 const GLASS = 0x1b2842;

@@ -1,5 +1,4 @@
 import { Drv, type Vehicle } from '../entities/vehicle';
-import { PK } from '../render/effects';
 import { clamp, rand } from '../util/math';
 import type { Game } from '../game';
 
@@ -122,7 +121,9 @@ export class PoliceManager {
     }
     // police cars shoot at 3+ stars when close with a clear line
     if (this.stars >= 3) {
-      for (const v of g.vehicles.list) {
+      const vl = g.vehicles.list;
+      for (let i = 0; i < vl.length; i++) {
+        const v = vl[i];
         if (!v.active || v.drv !== Drv.Police || v.wreck) continue;
         v.flip -= dt;
         if (v.flip > 0) continue;
@@ -131,7 +132,7 @@ export class PoliceManager {
           v.flip = rand(0.8, 1.6);
           const a = Math.atan2(g.px - v.x, g.pz - v.z) + rand(-0.14, 0.14);
           g.bullets.fire(1, v.x, v.y + 1.1, v.z, Math.sin(a), Math.cos(a), 36, 6);
-          g.particles.burst(PK.Spark, 2, v.x + Math.sin(a) * 1.5, v.y + 1.2, v.z + Math.cos(a) * 1.5, 2, 1, 0.12, 0.25, 0.05, 0xfff0a0);
+          g.muzzleFlash(v.x + Math.sin(a) * 1.5, v.y + 1.2, v.z + Math.cos(a) * 1.5, Math.sin(a), Math.cos(a));
         }
       }
     }
