@@ -172,6 +172,10 @@ export class Game {
   }
 
   // ------------------------------------------------------------ utilities
+  say(name: string, text: string): void {
+    this.hud.say(name, text);
+  }
+
   toast(msg: string): void {
     this.hud.toast(msg);
   }

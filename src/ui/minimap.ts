@@ -6,7 +6,7 @@ import type { Game } from '../game';
 const M = 24; // map margin (px == world units, 1:1)
 const S = 112;
 
-/** Rotating circular radar. The static layer is pre-rendered once at 1 px per world unit. */
+/** Rotating square radar. The static layer is pre-rendered once at 1 px per world unit. */
 export class Minimap {
   private ctx: CanvasRenderingContext2D;
   private map: HTMLCanvasElement;
@@ -23,8 +23,12 @@ export class Minimap {
     c.width = WORLD + M * 2;
     c.height = WORLD + M * 2;
     const g = c.getContext('2d')!;
-    g.fillStyle = '#2d5a3c';
+    g.fillStyle = '#2ba7a6'; // sea
     g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#e6d29a'; // beach ring inside the sea wall
+    g.fillRect(M - 20, M - 20, WORLD + 40, WORLD + 40);
+    g.fillStyle = '#5ab84e';
+    g.fillRect(M - HALF_ROAD - 1, M - HALF_ROAD - 1, WORLD + HALF_ROAD * 2 + 2, WORLD + HALF_ROAD * 2 + 2);
     g.fillStyle = '#4f4e66';
     for (let k = 0; k <= BLOCKS; k++) {
       g.fillRect(M - HALF_ROAD, M + k * P - HALF_ROAD, WORLD + HALF_ROAD * 2, HALF_ROAD * 2);
@@ -33,7 +37,7 @@ export class Minimap {
     for (let bj = 0; bj < BLOCKS; bj++) {
       for (let bi = 0; bi < BLOCKS; bi++) {
         const t = city.block(bi, bj);
-        g.fillStyle = t === Blk.Park ? '#3c8a4e' : t === Blk.Stunt ? '#7a6a3a' : t === Blk.Lot ? '#5a5870' : '#7a7692';
+        g.fillStyle = t === Blk.Park ? '#3c8a4e' : t === Blk.Stunt ? '#7a6a3a' : t === Blk.Lot ? '#5a5870' : '#d8c9a2';
         g.fillRect(M + bi * P + HALF_ROAD, M + bj * P + HALF_ROAD, P - ROAD(), P - ROAD());
       }
     }
@@ -53,7 +57,7 @@ export class Minimap {
     g.clearRect(0, 0, S, S);
     g.save();
     g.beginPath();
-    g.arc(S / 2, S / 2, S / 2 - 1, 0, Math.PI * 2);
+    g.rect(0, 0, S, S);
     g.clip();
     g.fillStyle = '#1b1536';
     g.fillRect(0, 0, S, S);

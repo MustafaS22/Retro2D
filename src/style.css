@@ -7,10 +7,12 @@ body { font-family:"Courier New",ui-monospace,Menlo,monospace; color:var(--ink);
 #game canvas { display:block; width:100%; height:100%; touch-action:none; outline:none; }
 
 #hud { position:absolute; inset:0; z-index:5; pointer-events:none; padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 0 max(8px,env(safe-area-inset-left)); display:flex; justify-content:space-between; align-items:flex-start; gap:6px; text-shadow:2px 2px 0 #1a0f33; }
-#hud-left canvas { width:96px; height:96px; border-radius:50%; border:3px solid var(--edge); background:#1b1536; image-rendering:pixelated; display:block; box-shadow:0 0 0 2px #000a; }
+#hud-left canvas { width:96px; height:96px; border-radius:3px; border:3px solid #f2e6c2; background:#1b1536; image-rendering:pixelated; display:block; box-shadow:0 0 0 2px #2a2014, 3px 3px 0 2px #0006; }
+body:not(.touch) #hud-left { position:fixed; left:max(12px,env(safe-area-inset-left)); bottom:max(12px,env(safe-area-inset-bottom)); }
+body:not(.touch) #hud-left canvas { width:136px; height:136px; }
 #hud-center { text-align:center; flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; gap:3px; }
-#clock { font-size:16px; letter-spacing:2px; background:var(--panel); border:2px solid var(--edge); padding:2px 8px; }
-#stars { font-size:22px; letter-spacing:2px; line-height:1; min-height:22px; }
+#clock { font-size:16px; letter-spacing:2px; color:#fff; padding:1px 6px; background:rgba(0,0,0,.28); text-shadow:2px 2px 0 #000; }
+#stars { font-size:20px; letter-spacing:1px; line-height:1; min-height:20px; }
 #stars b { color:#3a2f5c; font-weight:700; }
 #stars b.on { color:var(--gold); text-shadow:0 0 6px #ff9a1f, 2px 2px 0 #1a0f33; }
 #stars.search b.on { animation:blink .5s steps(2) infinite; }
@@ -19,7 +21,7 @@ body { font-family:"Courier New",ui-monospace,Menlo,monospace; color:var(--ink);
 #objective.on { display:block; }
 #objective em { color:var(--gold); font-style:normal; }
 #hud-right { display:flex; flex-direction:column; align-items:flex-end; gap:4px; min-width:92px; }
-#cash { font-size:20px; color:#7dff9a; background:var(--panel); border:2px solid var(--edge); padding:1px 8px; }
+#cash { font-size:24px; color:#8dff3a; padding:0 2px; letter-spacing:1px; text-shadow:2px 0 0 #123a10, -2px 0 0 #123a10, 0 2px 0 #123a10, 0 -2px 0 #123a10, 2px 2px 0 #123a10; }
 #weapon { font-size:12px; background:var(--panel); border:2px solid var(--edge); padding:1px 6px; }
 .bar { width:92px; height:9px; background:#0008; border:2px solid #000; }
 .bar i { display:block; height:100%; width:100%; background:#ff4f6d; transition:width .15s steps(6); }
@@ -55,3 +57,12 @@ body.driving .car-only { display:block; }
 .act.down { filter:brightness(1.6); transform:scale(.94); }
 #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#14102a; font-size:20px; letter-spacing:4px; z-index:9; }
 #loading.off { display:none; }
+
+/* mission dialogue: cream paper box with a pixel portrait, like the reference */
+#dialog { position:absolute; left:50%; transform:translateX(-50%); bottom:max(160px,calc(env(safe-area-inset-bottom) + 150px)); width:min(86vw,420px); display:none; gap:8px; align-items:center; padding:6px 8px; background:#f4ecd6; border:3px solid #5a4a30; border-radius:4px; color:#3a2c18; text-shadow:none; box-shadow:3px 3px 0 #0007; }
+#dialog.on { display:flex; }
+body:not(.touch) #dialog { bottom:max(44px,calc(env(safe-area-inset-bottom) + 40px)); }
+body.touch #dialog { bottom:auto; top:calc(34% + 44px); }
+#portrait { width:42px; height:42px; flex:none; image-rendering:pixelated; border:2px solid #5a4a30; background:#9ad0c8; }
+#dialog b { display:block; font-size:11px; color:#a33a2a; letter-spacing:1px; }
+#dialog span { display:block; font-size:12px; line-height:1.25; }

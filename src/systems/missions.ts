@@ -68,10 +68,12 @@ export class Missions {
       this.timer = bd / 8.5 + 28;
       this.reward = 400;
       g.toast('DELIVER THE PIZZA!');
+      g.say('Brian', 'Hot pizza, cold customers. Floor it before it gets soggy.');
     } else if (kind === 1) {
       this.timer = 110;
       this.reward = 650;
       g.toast('JUMP THE GAP!');
+      g.say('Brian', 'Ramp is out past the keys. Hit it fast and stick the landing.');
     } else if (kind === 2) {
       const v = g.vehicles.spawnTraffic(55, 150, false, VT.Sport);
       if (!v) {
@@ -90,6 +92,7 @@ export class Missions {
       this.timer = 90;
       this.reward = 800;
       g.toast('DESTROY THE PINK SPORTS CAR!');
+      g.say('Brian', 'Pink sports car. Owes me money. Make it a wreck.');
     }
   }
 

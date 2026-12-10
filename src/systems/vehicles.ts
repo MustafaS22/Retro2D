@@ -96,6 +96,16 @@ export class VehicleManager {
     v.cr = hexR(c);
     v.cg = hexG(c);
     v.cb = hexB(c);
+    if (type === VT.Bus) {
+      v.cr = 0.96;
+      v.cg = 0.96;
+      v.cb = 0.98;
+    }
+    if (type === VT.Garbage) {
+      v.cr = 1;
+      v.cg = 1;
+      v.cb = 1;
+    }
     if (type === VT.Taxi) {
       v.cr = 1;
       v.cg = 0.82;
@@ -162,7 +172,7 @@ export class VehicleManager {
       if (d < minD || d > maxD) continue;
       if (this.crowded(x, z, 7)) continue;
       const r = Math.random();
-      const type = forceType >= 0 ? forceType : police ? VT.Police : r < 0.5 ? VT.Sedan : r < 0.68 ? VT.Sport : r < 0.84 ? VT.Van : VT.Taxi;
+      const type = forceType >= 0 ? forceType : police ? VT.Police : r < 0.36 ? VT.Sedan : r < 0.5 ? VT.Sport : r < 0.6 ? VT.Van : r < 0.74 ? VT.Taxi : r < 0.86 ? VT.Pickup : r < 0.94 ? VT.Bus : VT.Garbage;
       const v = this.spawn(type, x, z, 0);
       if (!v) return null;
       this.placeOnLane(v, e.fi, e.fj, e.ti, e.tj, s);
@@ -207,7 +217,7 @@ export class VehicleManager {
       if (parked >= Math.round(46 * g.density)) break;
       if (Math.hypot(sp.x - city.startCar.x, sp.z - city.startCar.z) < 11) continue;
       const r = Math.random();
-      const v = this.spawn(r < 0.55 ? VT.Sedan : r < 0.75 ? VT.Sport : r < 0.9 ? VT.Van : VT.Taxi, sp.x, sp.z, sp.yaw + (Math.random() < 0.04 ? Math.PI : 0));
+      const v = this.spawn(r < 0.4 ? VT.Sedan : r < 0.55 ? VT.Sport : r < 0.68 ? VT.Van : r < 0.78 ? VT.Taxi : VT.Pickup, sp.x, sp.z, sp.yaw + (Math.random() < 0.04 ? Math.PI : 0));
       if (v) {
         v.parked = true;
         parked++;

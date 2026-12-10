@@ -102,3 +102,7 @@ src/
 ```
 
 No audio yet (all feedback is visual).
+
+## Tropical "Keys" theme
+
+Inspired by the *I Remade GTA 6 as a Retro Game* devlog: the town is an island ringed by a sand beach, a low sea wall and ocean (with piers and boats), lined with palms and red flame trees, pastel low-rise buildings, overhead utility wires, and a bus / garbage truck / pickup in traffic. The HUD follows the reference layout: cash and wanted stars top-right, a square minimap bottom-left on desktop (top-left on touch), and a mission dialogue box with a portrait. Add `?debug` to the URL for a perf overlay.

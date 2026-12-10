@@ -64,22 +64,26 @@ const GOFF = 48;
 const GW = Math.ceil((WORLD + GOFF * 2) / CS);
 
 const C = {
-  grass: 0x4c9a52,
-  grassFar: 0x3d7d48,
+  grass: 0x5ab84e,
+  grassFar: 0x2ba7a6,
+  sand: 0xe6d29a,
+  wetSand: 0xc9b278,
+  foam: 0xe8fbf4,
+  wood: 0x9a6a3a,
   road: 0x383749,
   gutter: 0x262535,
   yellow: 0xe7cf5a,
   white: 0xdadbe6,
-  sidewalk: 0xaaa6c4,
-  curb: 0xd2cfe6,
-  lot: 0x66637e,
+  sidewalk: 0xd8c9a2,
+  curb: 0xf2e8c8,
+  lot: 0x7a7088,
   asphalt: 0x3a3950,
   fence: 0x3c3656,
   path: 0xc4bca6,
   water: 0x3f78c8,
   hazard: 0xf0c030,
 };
-const BUILD_COLS: Hex[] = [0xa8545a, 0xc9a77c, 0x6b7fa6, 0x5aa0a0, 0xd8cfb0, 0x8a6aa8, 0xd08a50, 0x8e90a0, 0x7aa05a, 0xb86a8a];
+const BUILD_COLS: Hex[] = [0xf0907c, 0xf4e4b4, 0x7ccfc2, 0xf0b4cc, 0x9cc4ee, 0xf0cc68, 0xe6dccc, 0x98cf84, 0xe8a060, 0xc8a0e0];
 const NEON: Hex[] = [0xff4fa8, 0x4fe8ff, 0xffe14f, 0x7dff6a, 0xff7a3a, 0xb08aff];
 const AWN: Hex[] = [0xd8453a, 0x3a7ad8, 0x2fa86a, 0xe0b030, 0xa84ad0];
 
@@ -306,8 +310,14 @@ export class City {
     const m = new MeshBuilder();
     const rng = this.rng;
     const far = 420;
+    // ocean all around, a sand beach ring inside the sea wall, grass in the town itself
     m.flat(-far, -far, WORLD + far, WORLD + far, -0.02, C.grassFar);
-    m.flat(-WALL_PAD, -WALL_PAD, WORLD + WALL_PAD, WORLD + WALL_PAD, 0, C.grass);
+    for (const [d, col, y] of [[WALL_PAD + 9, C.foam, -0.012], [WALL_PAD + 5, C.wetSand, -0.006]] as const) {
+      m.flat(-d, -d, WORLD + d, WORLD + d, y, col);
+    }
+    m.flat(-WALL_PAD, -WALL_PAD, WORLD + WALL_PAD, WORLD + WALL_PAD, 0, C.sand);
+    const g0 = -HALF_ROAD - 1;
+    m.flat(g0, g0, WORLD - g0, WORLD - g0, 0.004, C.grass);
 
     // roads
     for (let k = 0; k < NODES; k++) {
@@ -497,7 +507,7 @@ export class City {
   }
 
   private addTree(x: number, z: number, rng: Rng): void {
-    this.trees.push({ x, z, f: rng.int(4) });
+    this.trees.push({ x, z, f: this.treeKind(rng, false) });
     this.addCircle(x, z, 0.8);
     this.casters.push({ x, z, w: 2.4, d: 2.4, h: 7 });
   }
@@ -525,7 +535,7 @@ export class City {
 
   private genBuildings(m: MeshBuilder, rng: Rng, bi: number, bj: number, x0: number, z0: number, x1: number, z1: number): void {
     const dist = Math.max(Math.abs(bi - 3), Math.abs(bj - 3));
-    const base = 7.5 + (3 - dist) * 2.1;
+    const base = 6 + (3 - dist) * 1.7;
     const layout = rng.int(4);
     const rects: [number, number, number, number][] = [];
     if (layout === 0) rects.push([x0, z0, x1, z1]);
@@ -541,7 +551,7 @@ export class City {
       rects.push([x0, z0, x0 + a, z0 + b], [x0 + a + 2, z0, x1, z0 + b], [x0, z0 + b + 2, x0 + a, z1], [x0 + a + 2, z0 + b + 2, x1, z1]);
     }
     for (const [rx0, rz0, rx1, rz1] of rects) {
-      const h = base + rng.range(-1.2, 5) + (layout === 0 ? 2 : 0);
+      const h = base + rng.range(-1.2, 3.6) + (layout === 0 ? 1.6 : 0);
       this.building(m, rng, rx0, rz0, rx1, rz1, h);
     }
   }
@@ -625,6 +635,19 @@ export class City {
         addLamp(k * P + off, mid, -1, 0);
       }
     }
+    // overhead utility wires strung along the road-side lamp poles (decor, high above traffic)
+    const wy = CURB_H + 4.95;
+    for (let k = 0; k < NODES; k++) {
+      for (let s = 0; s < NODES - 2; s++) {
+        const a = s * P + P / 2;
+        const b = (s + 1) * P + P / 2;
+        const o = HALF_ROAD + 0.9;
+        for (const w of [0, 0.35]) {
+          m.box(a, wy + w * 0.4, k * P - o + w - 0.03, b, wy + w * 0.4 + 0.06, k * P - o + w + 0.03, 0x2a2638, 0x2a2638);
+          m.box(k * P - o + w - 0.03, wy + w * 0.4, a, k * P - o + w + 0.03, wy + w * 0.4 + 0.06, b, 0x2a2638, 0x2a2638);
+        }
+      }
+    }
     // traffic light poles at each intersection corner
     for (let i = 0; i < NODES; i++) {
       for (let j = 0; j < NODES; j++) {
@@ -650,10 +673,12 @@ export class City {
     const b = WORLD + WALL_PAD;
     const t = 1.6;
     const h = 3.2;
-    m.box(a - t, 0, a - t, b + t, h, a, 0x5a5478, this.fenceCol());
-    m.box(a - t, 0, b, b + t, h, b + t, 0x5a5478, this.fenceCol());
-    m.box(a - t, 0, a, a, h, b, 0x5a5478, this.fenceCol());
-    m.box(b, 0, a, b + t, h, b, 0x5a5478, this.fenceCol());
+    const vh = 1.0; // visible sea wall is low; the collider stays tall
+    m.box(a - t, 0, a - t, b + t, vh, a, 0xf2e8c8, 0xc9b890);
+    m.box(a - t, 0, b, b + t, vh, b + t, 0xf2e8c8, 0xc9b890);
+    m.box(a - t, 0, a, a, vh, b, 0xf2e8c8, 0xc9b890);
+    m.box(b, 0, a, b + t, vh, b, 0xf2e8c8, 0xc9b890);
+    this.piers(m);
     this.addBox(a - t, a - t, b + t, a, h + 3);
     this.addBox(a - t, b, b + t, b + t, h + 3);
     this.addBox(a - t, a, a, b, h + 3);
@@ -661,14 +686,41 @@ export class City {
     for (let s = -4; s <= WORLD + 4; s += 13) {
       const j = rng.range(-2, 2);
       for (const [x, z] of [[s, -12 + j], [s, WORLD + 12 + j], [-12 + j, s], [WORLD + 12 + j, s]] as const) {
-        this.trees.push({ x, z, f: rng.int(4) });
+        this.trees.push({ x, z, f: this.treeKind(rng, true) });
         this.casters.push({ x, z, w: 2.4, d: 2.4, h: 7 });
       }
     }
   }
 
-  private fenceCol(): Hex {
-    return C.fence;
+  /** tree sprite frame: palms dominate on the beach, flame trees add red accents */
+  private treeKind(rng: Rng, beach: boolean): number {
+    const r = rng.next();
+    if (beach) return r < 0.8 ? 2 + (r < 0.4 ? 0 : 1) : 4;
+    return r < 0.34 ? 2 + (r < 0.17 ? 0 : 1) : r < 0.82 ? (r < 0.58 ? 0 : 1) : 4;
+  }
+
+  /** wooden piers poking out into the sea with a few boats (decor beyond the sea wall) */
+  private piers(m: MeshBuilder): void {
+    const b = WORLD + WALL_PAD;
+    const spots: [number, number][] = [[WORLD * 0.28, 1], [WORLD * 0.7, 1], [WORLD * 0.45, -1]];
+    for (const [pos, side] of spots) {
+      const z0 = side > 0 ? b + 1.6 : -WALL_PAD - 1.6;
+      const dz = side;
+      const len = 26;
+      const zEnd = z0 + dz * len;
+      m.box(pos - 1.4, 0.2, Math.min(z0, zEnd), pos + 1.4, 0.5, Math.max(z0, zEnd), C.wood, 0xb98650);
+      for (let k = 2; k < len; k += 5) {
+        const pz = z0 + dz * k;
+        m.box(pos - 1.5, -0.4, pz - 0.15, pos - 1.3, 1.0, pz + 0.15, 0x5a3c22, 0x5a3c22);
+        m.box(pos + 1.3, -0.4, pz - 0.15, pos + 1.5, 1.0, pz + 0.15, 0x5a3c22, 0x5a3c22);
+      }
+      // boat moored alongside
+      const bz = z0 + dz * (len * 0.6);
+      const bc: Hex = side > 0 ? 0xf0f0f4 : 0xd8453a;
+      m.box(pos + 2.2, 0.05, bz - 2.8, pos + 4.6, 0.7, bz + 2.8, bc, 0xb8b8c8);
+      m.box(pos + 2.6, 0.7, bz - 0.8, pos + 4.2, 1.5, bz + 1.4, 0x2a6aa8, 0x2a6aa8);
+      m.box(pos + 2.5, 1.5, bz - 1.0, pos + 4.3, 1.62, bz + 1.6, 0xf0f0f4, 0xf0f0f4);
+    }
   }
 
   // ------------------------------------------------ sidewalk graph & spots

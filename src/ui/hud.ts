@@ -13,6 +13,10 @@ export class Hud {
   private toastEl = document.getElementById('toast')!;
   private wasted = document.getElementById('wasted')!;
   private hint = document.getElementById('hint')!;
+  private dialog = document.getElementById('dialog')!;
+  private dlgName = document.getElementById('dlg-name')!;
+  private dlgText = document.getElementById('dlg-text')!;
+  private dlgT = 0;
   private last = { clock: -1, wkey: -1, okey: -1, stars: -1, cash: -1, weapon: '', hp: -1, car: -2, search: false, driving: false };
   private toastT = 0;
   private hintT = 14;
@@ -32,6 +36,27 @@ export class Hud {
     this.toastEl.textContent = msg;
     this.toastEl.classList.add('on');
     this.toastT = secs;
+  }
+
+  /** mission dialogue box with a tiny pixel portrait */
+  say(name: string, text: string, secs = 4.2): void {
+    this.dlgName.textContent = name;
+    this.dlgText.textContent = text;
+    this.dialog.classList.add('on');
+    this.dlgT = secs;
+    const cv = document.getElementById('portrait') as HTMLCanvasElement;
+    const c = cv.getContext('2d')!;
+    // 12x12 portrait: shades, skin, hair, mouth
+    const map = ['..SSSSSSSS..', '.SSSSSSSSSS.', '.SHHHHHHHHS.', '.HHHHHHHHHH.', '.HKKKKKKKKH.', '.HKEKKKKEKH.', '.HKKKKKKKKH.', '.HKKKNNKKKH.', '..KKKMMKKK..', '..GKKKKKKG..', '.GGGGKKGGGG.', 'GGGGGGGGGGGG'];
+    const pal: Record<string, string> = { S: '#2a2a36', H: '#8a8a8a', K: '#e0a878', E: '#1a1420', N: '#c98a5e', M: '#a83a3a', G: '#2f8f6a' };
+    c.clearRect(0, 0, 12, 12);
+    for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) {
+      const col = pal[map[y][x]];
+      if (col) {
+        c.fillStyle = col;
+        c.fillRect(x, y, 1, 1);
+      }
+    }
   }
 
   update(g: Game, dt: number): void {
@@ -83,6 +108,10 @@ export class Hud {
       const obj = g.missions.objectiveText();
       this.objective.innerHTML = obj;
       this.objective.classList.toggle('on', obj !== '');
+    }
+    if (this.dlgT > 0) {
+      this.dlgT -= dt;
+      if (this.dlgT <= 0) this.dialog.classList.remove('on');
     }
     if (this.toastT > 0) {
       this.toastT -= dt;

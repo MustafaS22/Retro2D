@@ -66,7 +66,7 @@ export class SpriteAtlas {
     this.ctx.imageSmoothingEnabled = false;
     for (const p of PEDS) this.addHuman(p);
     for (const p of COPS) this.addHuman(p);
-    this.treeFrames.push(this.addTree(0), this.addTree(1), this.addPine(), this.addTree(2));
+    this.treeFrames.push(this.addTree(0), this.addTree(1), this.addPalm(0), this.addPalm(1), this.addTree(3));
     this.bushFrame = this.addBush();
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.magFilter = THREE.NearestFilter;
@@ -194,6 +194,7 @@ export class SpriteAtlas {
       ['#2f7a3c', '#3f9a4a', '#58b85a', '#1f5a34'],
       ['#3a8a44', '#52a850', '#74c862', '#26683a'],
       ['#b8741e', '#d8942c', '#f0b848', '#8a4c1a'],
+      ['#b83030', '#e04a3c', '#f87a56', '#7a1e2e'],
     ][kind];
     return this.cell(46, 60, (c, ox, oy) => {
       c.fillStyle = '#4a2f1c';
@@ -221,21 +222,47 @@ export class SpriteAtlas {
     });
   }
 
-  private addPine(): number {
-    return this.cell(34, 60, (c, ox, oy) => {
-      c.fillStyle = '#4a2f1c';
-      c.fillRect(ox + 15, oy + 46, 4, 14);
-      for (let t = 0; t < 4; t++) {
-        const top = 2 + t * 10;
-        const h = 18;
-        for (let y = 0; y < h; y++) {
-          const half = Math.floor((y / h) * (8 + t * 2.4)) + 1;
-          for (let x = -half; x <= half; x++) {
-            const l = -x / (half + 1) * 0.6 - (y / h) * 0.1 + (this.hash(x, y + t * 20, 3) - 0.5) * 0.5;
-            c.fillStyle = l > 0.3 ? '#4faa6a' : l < -0.3 ? '#14503a' : '#2a7a50';
-            c.fillRect(ox + 17 + x, oy + top + y, 1, 1);
+  /** tropical palm: curved trunk with rings and drooping fronds (kind 1 has coconuts and a lean) */
+  private addPalm(kind: number): number {
+    return this.cell(52, 66, (c, ox, oy) => {
+      const lean = kind === 0 ? -3 : 5;
+      // trunk
+      for (let y = 0; y < 44; y++) {
+        const t = y / 43;
+        const x = 26 + Math.round(lean * t * t * 2.2);
+        const yy = 64 - y;
+        const w = y < 6 ? 4 : 3;
+        c.fillStyle = y % 5 === 0 ? '#6a4a2c' : '#9a7048';
+        c.fillRect(ox + x - (w >> 1), oy + yy, w, 1);
+        c.fillStyle = '#c29a64';
+        c.fillRect(ox + x - (w >> 1), oy + yy, 1, 1);
+      }
+      const hx = 26 + Math.round(lean * 2.2);
+      const hy = 21;
+      const greens = ['#1f6a34', '#2f8f44', '#4cb85a', '#7ad870'];
+      const n = 9;
+      for (let f = 0; f < n; f++) {
+        const a = (f / n) * Math.PI * 2 + kind * 0.35;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const len = 17 + (f % 3) * 2;
+        for (let i = 0; i <= len; i++) {
+          const t = i / len;
+          const px = hx + Math.round(ca * i * 1.05);
+          const py = hy + Math.round(sa * i * 0.5 + t * t * 13);
+          const col = greens[sa < -0.2 ? 3 : sa < 0.35 ? 2 : 1];
+          c.fillStyle = t > 0.82 ? greens[0] : col;
+          c.fillRect(ox + px, oy + py, 2, t < 0.55 ? 2 : 1);
+          if (i % 3 === 0 && t > 0.25) {
+            c.fillStyle = greens[0];
+            c.fillRect(ox + px, oy + py + 2, 1, 2);
           }
         }
+      }
+      if (kind === 1) {
+        c.fillStyle = '#6a4224';
+        c.fillRect(ox + hx - 2, oy + hy + 2, 3, 3);
+        c.fillRect(ox + hx + 1, oy + hy + 3, 3, 3);
       }
     });
   }
