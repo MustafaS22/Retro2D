@@ -127,6 +127,9 @@ export class City {
   readonly tlights: TLight[] = [];
   readonly parkSpots: Spot[] = [];
   readonly lotSpots: Spot[] = [];
+  /** animated-water surfaces (ocean, marina basins, pond) are built separately and drawn with the water shader */
+  waterGeo: THREE.BufferGeometry | null = null;
+  private wm = new MeshBuilder();
   readonly spawn = { x: 0, z: 0 };
   readonly startCar: Spot = { x: 0, z: 0, yaw: 0 };
   readonly spray = { x: 0, z: 0 };
@@ -328,7 +331,7 @@ export class City {
     const rng = this.rng;
     const far = 420;
     // ocean all around, a sand beach ring inside the sea wall, grass in the town itself
-    m.flat(-far, -far, WORLD + far, WORLD + far, -0.02, C.grassFar);
+    this.wm.flat(-far, -far, WORLD + far, WORLD + far, -0.02, C.grassFar);
     for (const [d, col, y] of [[WALL_PAD + 9, C.foam, -0.012], [WALL_PAD + 5, C.wetSand, -0.006]] as const) {
       m.flat(-d, -d, WORLD + d, WORLD + d, y, col);
     }
@@ -369,6 +372,7 @@ export class City {
     this.startCar.x = mid * P + 6;
     this.startCar.z = ((BLOCKS >> 1) + 1) * P - PARK_OFF;
     this.startCar.yaw = Math.PI / 2;
+    this.waterGeo = this.wm.build();
     return m.build();
   }
 
@@ -451,7 +455,7 @@ export class City {
       const px0 = cx + 4;
       const pz0 = cz - 11;
       m.box(px0 - 0.5, CURB_H, pz0 - 0.5, px0 + 9.5, CURB_H + 0.35, pz0 + 7.5, 0x8c8aa0, 0x8c8aa0);
-      m.flat(px0, pz0, px0 + 9, pz0 + 7, CURB_H + 0.37, C.water);
+      this.wm.flat(px0, pz0, px0 + 9, pz0 + 7, CURB_H + 0.37, C.water);
       this.addBox(px0 - 0.5, pz0 - 0.5, px0 + 9.5, pz0 + 7.5, 1.1);
       // benches
       for (const [bx, bz] of [[cx - 4, cz - 3], [cx + 4, cz + 3], [cx - 4, cz + 3.4]] as const) {
@@ -534,7 +538,7 @@ export class City {
   private district(m: MeshBuilder, type: Blk, bi: number, bj: number, x0: number, z0: number, x1: number, z1: number, rng: Rng): void {
     const ctx: DCtx = {
       m,
-      w: m,
+      w: this.wm,
       rng,
       collide: (a, b, c, d, top) => this.addBox(a, b, c, d, top),
       circle: (x, z, r) => this.addCircle(x, z, r),

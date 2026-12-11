@@ -114,4 +114,6 @@ Inspired by the *I Remade GTA 6 as a Retro Game* devlog: the town is an island r
 - **Roads:** dashed white centre line and solid white edge lines.
 - **NPCs:** 19 outfit variants with front/back/side walk cycles; blue-uniform cops.
 - **Daylight:** pinker/purpler golden hour, purple shadows, lit windows and lamps at night.
-- Not replicated: curved roads (the traffic/collision engine is grid-based), the video's own art assets, and the weapon wheel.
+- **Weapon wheel:** hold Q/Tab (or hold the SWAP button and drag) to open the radial wheel, release to pick; a quick tap still cycles; keys 1-4 select directly. Time slows while it is open.
+- **Water:** ocean, marina basins and the park pond use an animated stepped-wave shader with sun glitter that strengthens at sunset.
+- Not replicated: curved roads (the traffic/collision engine is grid-based) and the video's own art assets.

@@ -3,7 +3,7 @@ import { CAM_YAW, LOW_END, ZOOM_LEVELS, ZOOM_MAX, ZOOM_MIN } from './config';
 import { Input, TouchControls } from './core/input';
 import { Drv, type Vehicle } from './entities/vehicle';
 import { BeamBatch, DecalBatch, GlowBatch, Particles, PK, ShadowBatch, TrafficLights } from './render/effects';
-import { makeWorldMaterial } from './render/materials';
+import { makeWaterMaterial, makeWorldMaterial } from './render/materials';
 import { PixelRenderer } from './render/pixelRenderer';
 import { SpriteAtlas, SpriteBatch, createSpriteMaterial } from './render/sprites';
 import { Bullets } from './systems/bullets';
@@ -16,6 +16,7 @@ import { Hud } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { clamp, rand } from './util/math';
 import { City, Probe } from './world/city';
+import { WeaponWheel } from './ui/wheel';
 
 interface Weapon {
   name: string;
@@ -116,6 +117,9 @@ export class Game {
     const world = new THREE.Mesh(geo, makeWorldMaterial(true));
     world.frustumCulled = false;
     scene.add(world);
+    const water = new THREE.Mesh(this.city.waterGeo!, makeWaterMaterial());
+    water.frustumCulled = false;
+    scene.add(water);
 
     this.atlas = new SpriteAtlas();
     const smat = createSpriteMaterial();
@@ -159,6 +163,12 @@ export class Game {
 
     this.touch = new TouchControls(this.input);
     this.hud = new Hud();
+    this.wheel = new WeaponWheel(
+      () => WEAPONS.map((w, i) => ({ name: w.name, ammo: this.player.ammo[i] })),
+      () => this.player.weapon,
+      (i) => this.selectWeapon(i),
+      () => this.input.triggerSwap(),
+    );
     this.minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, this.city);
 
     const q = new URLSearchParams(location.search);
@@ -174,6 +184,13 @@ export class Game {
   // ------------------------------------------------------------ utilities
   say(name: string, text: string): void {
     this.hud.say(name, text);
+  }
+
+  readonly wheel!: WeaponWheel;
+  selectWeapon(i: number): void {
+    if (this.player.ammo[i] <= 0) return;
+    this.player.weapon = i;
+    this.toast(WEAPONS[i].name);
   }
 
   toast(msg: string): void {
@@ -221,7 +238,9 @@ export class Game {
     this.flashZ = z;
   }
 
-  update(dt: number): void {
+  update(dtReal: number): void {
+    this.wheel.update();
+    let dt = this.wheel.open ? dtReal * 0.18 : dtReal;
     if (this.hitStopT > 0) {
       this.hitStopT -= dt;
       dt *= 0.08;

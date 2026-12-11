@@ -109,6 +109,45 @@ void main(){
   gl_FragColor = vec4(col, 1.0);
 }`;
 
+const WATER_VS = /* glsl */ `
+varying vec3 vCol; varying vec3 vW;
+void main(){
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vW = w.xyz;
+  vCol = color;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+
+const WATER_FS = /* glsl */ `
+uniform vec3 uSunCol; uniform vec3 uShadowCol; uniform float uGlow; uniform float uTime; uniform vec3 uSunDir;
+varying vec3 vCol; varying vec3 vW;
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main(){
+  vec2 p = vW.xz;
+  float t = uTime;
+  // two crossing stepped swells, domain-warped so the bands wobble like the reference's pixel water
+  float w1 = sin(p.x * 0.42 + t * 0.9 + sin(p.y * 0.23 + t * 0.4) * 1.6);
+  float w2 = sin(p.y * 0.55 - t * 0.7 + p.x * 0.11 + sin(p.x * 0.17 - t * 0.3) * 1.3);
+  float w = (w1 + w2) * 0.5;
+  vec3 col = vCol;
+  col *= 1.0 + 0.13 * step(0.55, w);          // light crest bands
+  col *= 1.0 - 0.14 * step(w, -0.62);         // darker troughs
+  col = mix(col, vec3(0.85, 1.0, 1.0), 0.28 * step(0.93, w)); // thin foam-white crest lines
+  // sun glitter: low sun => strong sparkles, high sun => sparse
+  float low = clamp(1.0 - uSunDir.y * 1.25, 0.0, 1.0);
+  vec2 cell = floor(p * 2.4);
+  float tick = floor(t * 2.5 + h21(cell) * 6.0);
+  float sp = h21(cell + tick * 1.7);
+  float thr = 0.992 - 0.03 * low;
+  float spark = step(thr, sp);
+  vec3 light = mix(uShadowCol, uSunCol, 0.72) + 0.1 * uGlow;
+  col = col * light;
+  col += spark * mix(vec3(0.9, 0.97, 1.0), vec3(1.0, 0.78, 0.55), low) * (0.55 + 0.6 * low);
+  // reflected warm tint toward sunset
+  col += vec3(0.16, 0.05, 0.1) * low * step(0.2, w) * 0.5;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
 const SPRITE_VS = /* glsl */ `
 attribute vec4 aFrame; attribute vec4 aTint;
 uniform vec3 uCamRight;
@@ -253,6 +292,16 @@ function buildWorldMaterial(cutaway: boolean): THREE.ShaderMaterial {
     side: THREE.DoubleSide,
     defines: cutaway ? { CUTAWAY: 1 } : {},
     uniforms: shared('uSunDir', 'uSunCol', 'uShadowCol', 'uGlow', 'uTime', 'uCamRight', 'uCamUp', 'uCamFwd', 'uPlayer'),
+  });
+}
+
+export function makeWaterMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: WATER_VS,
+    fragmentShader: WATER_FS,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    uniforms: shared('uSunCol', 'uShadowCol', 'uGlow', 'uTime', 'uSunDir'),
   });
 }
 

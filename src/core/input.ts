@@ -35,10 +35,6 @@ export class Input {
         case 'Enter':
           this.enterEdge = true;
           break;
-        case 'KeyQ':
-        case 'Tab':
-          this.swapEdge = true;
-          break;
         case 'KeyZ':
         case 'KeyC':
           this.zoomEdge = true;
@@ -182,7 +178,6 @@ export class TouchControls {
     this.hold('btn-gas', (v) => (input.touchGas = v));
     this.hold('btn-brake', (v) => (input.touchBrake = v));
     this.tap('btn-enter', () => input.triggerEnter());
-    this.tap('btn-swap', () => input.triggerSwap());
     this.tap('btn-zoom', () => input.triggerZoom());
   }
 
