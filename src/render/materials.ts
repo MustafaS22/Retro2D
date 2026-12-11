@@ -59,16 +59,19 @@ ${BAYER}
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main(){
   #ifdef CUTAWAY
-    if (vW.y > 0.7) {
+    // see-through only for surfaces that truly sit between camera and player, above head height
+    if (vW.y > uPlayer.y + 1.3) {
       vec3 d = vW - uPlayer;
       float sx = dot(d, uCamRight);
-      float sy = dot(d, uCamUp);
-      float sd = dot(d, uCamFwd);
-      float r = length(vec2(sx, sy * 0.9));
-      if (sd < -0.4 && r < 5.2) {
-        float k = 1.0 - smoothstep(2.6, 5.2, r);
+      float sy = dot(d, uCamUp) - 0.9;
+      float sd = -dot(d, uCamFwd);
+      // tight ellipse around the character's screen position, soft dither falloff
+      float r = length(vec2(sx / 2.5, sy / 3.0));
+      float near = smoothstep(0.6, 2.4, sd);
+      float k = (1.0 - smoothstep(0.35, 1.0, r)) * near;
+      if (k > 0.0) {
         if (!gl_FrontFacing) discard;
-        if (k > bayer4(gl_FragCoord.xy)) discard;
+        if (k > bayer4(gl_FragCoord.xy) * 0.92 + 0.04) discard;
       }
     }
   #endif
