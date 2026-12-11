@@ -101,14 +101,56 @@ function houseLot(c: DCtx, x0: number, z0: number, x1: number, z1: number, front
   m.flat(hx1 - 2.2, dz0, hx1 - 1.4, dz1, YY + 0.012, K.walk);
   if (rng.chance(0.62)) c.park(dx0 + 1.5, streetZ + (front < 0 ? 2.8 : -2.8), front < 0 ? Math.PI : 0);
 
-  // walls (procedural windows) and gable roof
-  m.box(hx0, Y, hz0, hx1, Y + wallH, hz1, wall, wall, { win: true, seed: rng.int(40), vBase: Y, noTop: true });
+  // walls (procedural windows) and a roof; several architectural styles
+  const style = rng.int(5);
+  let topH = wallH + rise;
+  let roofCol: Hex = roof;
   const alongX = hw > hd;
-  m.gable(hx0, hz0, hx1, hz1, Y + wallH, rise, alongX, roof, shade(wall, 0.92), 0.55);
-  // chimney
-  const chx = hx0 + hw * 0.7;
-  const chz = (hz0 + hz1) / 2 + (alongX ? 0 : 0);
-  m.box(chx - 0.4, Y + wallH, chz - 0.4, chx + 0.4, Y + wallH + rise + 0.9, chz + 0.4, K.brick, K.brick);
+  if (style === 0) {
+    // classic gable bungalow
+    m.box(hx0, Y, hz0, hx1, Y + wallH, hz1, wall, wall, { win: true, seed: rng.int(40), vBase: Y, noTop: true });
+    m.gable(hx0, hz0, hx1, hz1, Y + wallH, rise, alongX, roof, shade(wall, 0.92), 0.55);
+  } else if (style === 1) {
+    // flat-roof Miami modern: white box, dark band, glass ground floor, rooftop slab
+    roofCol = 0x5a5870;
+    const wh = wallH + 0.8;
+    m.box(hx0, Y, hz0, hx1, Y + wh, hz1, 0xf6f4ee, 0xe0ddd6, { win: true, seed: rng.int(40), vBase: Y });
+    m.box(hx0 - 0.4, Y + wh, hz0 - 0.4, hx1 + 0.4, Y + wh + 0.35, hz1 + 0.4, 0x4a4a62, 0x38384a);
+    const sx0 = hx0 + 0.8;
+    m.box(sx0, Y + wh + 0.35, hz0 + 0.8, sx0 + 2.8, Y + wh + 1.5, hz0 + 3.2, wall, shade(wall, 0.85), { win: true, seed: 3, vBase: Y + wh + 0.35 });
+    topH = wh + 1.5;
+  } else if (style === 2) {
+    // Spanish villa: stepped hip roof in terracotta with a tower corner
+    roofCol = 0xc8603a;
+    const vw = rng.pick([0xf2e2c0, 0xf0d4b0, 0xf4ecd8]);
+    m.box(hx0, Y, hz0, hx1, Y + wallH, hz1, vw, shade(vw, 0.9), { win: true, seed: rng.int(40), vBase: Y, noTop: true });
+    m.box(hx0 - 0.3, Y + wallH, hz0 - 0.3, hx1 + 0.3, Y + wallH + 0.5, hz1 + 0.3, roofCol, shade(roofCol, 0.8));
+    m.box(hx0 + 0.9, Y + wallH + 0.5, hz0 + 0.9, hx1 - 0.9, Y + wallH + 1.0, hz1 - 0.9, shade(roofCol, 1.08), shade(roofCol, 0.85));
+    m.box(hx0 + 1.9, Y + wallH + 1.0, hz0 + 1.7, hx1 - 1.9, Y + wallH + 1.4, hz1 - 1.7, shade(roofCol, 1.15), shade(roofCol, 0.9));
+    m.box(hx0 - 0.1, Y, hz1 - 2.2, hx0 + 2.2, Y + wallH + 1.8, hz1 + 0.1, vw, shade(vw, 0.9), { win: true, seed: 5, vBase: Y, noTop: true });
+    m.box(hx0 - 0.3, Y + wallH + 1.8, hz1 - 2.4, hx0 + 2.4, Y + wallH + 2.3, hz1 + 0.3, roofCol, shade(roofCol, 0.8));
+    topH = wallH + 2.3;
+  } else if (style === 3) {
+    // two-storey deco / beach house with balcony stripe
+    const dw = rng.pick([0xbfe6e0, 0xf6c0cc, 0xfff0a8, 0xc8d8f8]);
+    const h2 = wallH * 1.75;
+    m.box(hx0, Y, hz0, hx1, Y + h2, hz1, dw, shade(dw, 0.88), { win: true, seed: rng.int(40), vBase: Y });
+    m.box(hx0 - 0.25, Y + h2, hz0 - 0.25, hx1 + 0.25, Y + h2 + 0.4, hz1 + 0.25, 0xffffff, 0xd8d8e4);
+    m.box(hx0 - 0.5, Y + wallH + 0.1, front < 0 ? hz0 - 0.9 : hz1, hx1 + 0.5, Y + wallH + 0.35, front < 0 ? hz0 : hz1 + 0.9, 0xffffff, 0xd0d0dc);
+    const rx0 = hx0 + 0.3;
+    m.box(rx0, Y + h2 + 0.4, hz0 + 0.5, rx0 + 1.8, Y + h2 + 1.5, hz0 + 2.3, shade(dw, 1.05), shade(dw, 0.8));
+    roofCol = 0xffffff;
+    topH = h2 + 1.5;
+  } else {
+    // stilt / elevated beach cottage with steep roof
+    const lift = 1.5;
+    for (const [px, pz] of [[hx0 + 0.3, hz0 + 0.3], [hx1 - 0.6, hz0 + 0.3], [hx0 + 0.3, hz1 - 0.6], [hx1 - 0.6, hz1 - 0.6]]) m.box(px, Y, pz, px + 0.3, Y + lift, pz + 0.3, K.woodD, K.woodD);
+    m.box(hx0, Y + lift, hz0, hx1, Y + lift + wallH, hz1, wall, wall, { win: true, seed: rng.int(40), vBase: Y + lift, noTop: true });
+    m.gable(hx0 - 0.3, hz0 - 0.3, hx1 + 0.3, hz1 + 0.3, Y + lift + wallH, rise + 0.6, !alongX, shade(roof, 1.1), shade(wall, 0.92), 0.55);
+    m.box(hx0 + 0.5, Y + lift - 0.05, (front < 0 ? hz0 - 1.6 : hz1), hx0 + 3.5, Y + lift + 0.1, (front < 0 ? hz0 : hz1 + 1.6), K.wood, K.woodD);
+    topH = lift + wallH + rise + 0.6;
+  }
+  void roofCol;
   // door + porch + awning on the street-facing wall
   const fz = front < 0 ? hz0 : hz1;
   const dxm = hx1 - 1.8;
@@ -118,10 +160,12 @@ function houseLot(c: DCtx, x0: number, z0: number, x1: number, z1: number, front
   m.box(dxm - 0.5, Y + 0.18, front < 0 ? fz - 0.12 : fz, dxm + 0.5, Y + 2.3, front < 0 ? fz : fz + 0.12, 0x6a3a2a, 0x6a3a2a);
   const awz0 = front < 0 ? fz - 1.6 : fz;
   const awz1 = front < 0 ? fz : fz + 1.6;
-  m.box(dxm - 1.5, Y + 2.7, awz0, dxm + 1.5, Y + 2.9, awz1, roof, shade(roof, 0.8));
-  c.building(hx0, hz0, hx1, hz1, wallH + rise);
-  c.collide(hx0, hz0, hx1, hz1, Y + wallH + rise);
-  c.caster((hx0 + hx1) / 2, (hz0 + hz1) / 2, hw, hd, wallH + rise * 0.6);
+  if (style < 2) m.box(dxm - 1.5, Y + 2.7, awz0, dxm + 1.5, Y + 2.9, awz1, roof, shade(roof, 0.8));
+  // hedge along the street frontage
+  if (rng.chance(0.45)) m.box(x0 + 0.4, Y, streetZ + (front < 0 ? 0.2 : -1.0), dx0 - 0.3, Y + 0.7, streetZ + (front < 0 ? 1.0 : -0.2), 0x2f8a40, 0x246e32);
+  c.building(hx0, hz0, hx1, hz1, topH);
+  c.collide(hx0, hz0, hx1, hz1, Y + topH);
+  c.caster((hx0 + hx1) / 2, (hz0 + hz1) / 2, hw, hd, topH * 0.7);
 
   // mailbox by the curb
   const mx = hx1 + 0.8;
@@ -443,6 +487,193 @@ export function genBeach(c: DCtx, r: Rect): void {
     const tx = rng.range(r.x0 + 1.5, r.x1 - 1.5);
     const tz = rng.range(r.z0 + 1.5, r.z1 - 1.5);
     if (Math.hypot(tx - cx, tz - cz) < 4) continue;
+    c.tree(tx, tz, 1);
+  }
+}
+
+// ------------------------------------------------------------------- swamp
+export function genSwamp(c: DCtx, r: Rect): void {
+  const { m, w, rng } = c;
+  m.flat(r.x0, r.z0, r.x1, r.z1, YY, 0x4a7a3c);
+  // mottled mud/grass patches
+  for (let i = 0; i < 16; i++) {
+    const x = rng.range(r.x0, r.x1 - 5);
+    const z = rng.range(r.z0, r.z1 - 5);
+    m.flat(x, z, x + rng.range(2, 6), z + rng.range(2, 6), YY + 0.004, rng.pick([0x3e6a34, 0x56883f, 0x6a6a3a]));
+  }
+  // dark pools with a muddy rim; sunk below the road, solid to walk into
+  const pools: Rect[] = [];
+  for (let i = 0; i < 5; i++) {
+    const pw = rng.range(6, 11);
+    const pd = rng.range(5, 9);
+    const px = rng.range(r.x0 + 2, r.x1 - pw - 2);
+    const pz = rng.range(r.z0 + 2, r.z1 - pd - 2);
+    if (pools.some((q) => px < q.x1 + 3 && px + pw > q.x0 - 3 && pz < q.z1 + 3 && pz + pd > q.z0 - 3)) continue;
+    pools.push({ x0: px, z0: pz, x1: px + pw, z1: pz + pd });
+    m.flat(px - 0.8, pz - 0.8, px + pw + 0.8, pz + pd + 0.8, YY + 0.01, 0x6a5a38);
+    m.flat(px, pz, px + pw, pz + pd, YY + 0.02, 0x2a5a48);
+    w.flat(px, pz, px + pw, pz + pd, Y + 0.12, 0x3a7a60);
+    c.collide(px, pz, px + pw, pd + pz, Y + 0.3);
+  }
+  // wooden boardwalk running through the middle with a shack at the end
+  const bz = (r.z0 + r.z1) / 2;
+  m.box(r.x0 + 1, Y, bz - 0.9, r.x1 - 1, Y + 0.25, bz + 0.9, K.wood, 0xb98650);
+  for (let x = r.x0 + 2; x < r.x1 - 1; x += 4) m.box(x, Y, bz - 1.0, x + 0.3, Y + 0.7, bz - 0.7, K.woodD, K.woodD);
+  const sx = r.x1 - 10;
+  m.box(sx, Y + 0.25, bz + 1, sx + 6.5, Y + 3.2, bz + 5.5, 0x8aa070, 0x6a8058, { win: true, seed: 7, vBase: Y });
+  m.gable(sx - 0.3, bz + 0.7, sx + 6.8, bz + 5.8, Y + 3.2, 1.4, true, 0x6a5a40, 0x8aa070, 0.5);
+  c.building(sx, bz + 1, sx + 6.5, bz + 5.5, 4.6);
+  c.collide(sx, bz + 1, sx + 6.5, bz + 5.5, Y + 4.6);
+  // mangroves/cypress: palm=0 bushy
+  for (let i = 0; i < 18; i++) {
+    const x = rng.range(r.x0 + 1.5, r.x1 - 1.5);
+    const z = rng.range(r.z0 + 1.5, r.z1 - 1.5);
+    if (pools.some((q) => x > q.x0 - 1 && x < q.x1 + 1 && z > q.z0 - 1 && z < q.z1 + 1)) continue;
+    if (Math.abs(z - bz) < 2.5) continue;
+    if (x > sx - 1.5 && z > bz) continue;
+    c.tree(x, z, 0.1);
+  }
+  for (let i = 0; i < 10; i++) c.bush(rng.range(r.x0 + 1, r.x1 - 1), rng.range(r.z0 + 1, r.z1 - 1));
+}
+
+// -------------------------------------------------------------------- farm
+export function genFarm(c: DCtx, r: Rect): void {
+  const { m, rng } = c;
+  m.flat(r.x0, r.z0, r.x1, r.z1, YY, 0x8aa84a);
+  const cx = (r.x0 + r.x1) / 2;
+  // crop fields: alternating furrow strips in several greens/golds
+  const fields: Rect[] = [
+    { x0: r.x0 + 1.5, z0: r.z0 + 1.5, x1: cx - 1, z1: (r.z0 + r.z1) / 2 - 1 },
+    { x0: cx + 1, z0: r.z0 + 1.5, x1: r.x1 - 1.5, z1: (r.z0 + r.z1) / 2 - 1 },
+    { x0: r.x0 + 1.5, z0: (r.z0 + r.z1) / 2 + 12, x1: cx - 1, z1: r.z1 - 1.5 },
+  ];
+  const crop = [[0x5ea03a, 0x4a8a30], [0xd8b64a, 0xc29a38], [0x7ab848, 0x62a03a], [0x9a7a46, 0x806238]];
+  fields.forEach((f, k) => {
+    const [a, b] = crop[(k + rng.int(2)) % crop.length];
+    const horiz = k % 2 === 0;
+    m.flat(f.x0 - 0.4, f.z0 - 0.4, f.x1 + 0.4, f.z1 + 0.4, YY + 0.004, 0x6a4a2a);
+    for (let t = 0; ; t++) {
+      if (horiz) {
+        const z = f.z0 + t * 1.6;
+        if (z + 1 > f.z1) break;
+        m.flat(f.x0, z, f.x1, z + 1.0, YY + 0.012, t % 2 ? a : b);
+      } else {
+        const x = f.x0 + t * 1.6;
+        if (x + 1 > f.x1) break;
+        m.flat(x, f.z0, x + 1.0, f.z1, YY + 0.012, t % 2 ? a : b);
+      }
+    }
+    // post-and-rail fence around the field
+    for (const [x0, z0, x1, z1] of [[f.x0 - 0.5, f.z0 - 0.5, f.x1 + 0.5, f.z0 - 0.4], [f.x0 - 0.5, f.z1 + 0.4, f.x1 + 0.5, f.z1 + 0.5]]) {
+      m.box(x0, Y + 0.5, z0, x1, Y + 0.65, z1, K.wood, K.woodD);
+      c.collide(x0, z0, x1, z1, Y + 0.8);
+    }
+  });
+  // red barn + silo + hay bales in the lower right
+  const bx = cx + 3;
+  const bz = (r.z0 + r.z1) / 2 + 10;
+  m.box(bx, Y, bz, bx + 14, Y + 5, bz + 9, 0xb43a30, 0x8a2a24, { win: true, seed: 11, vBase: Y, noTop: true });
+  m.gable(bx - 0.4, bz - 0.4, bx + 14.4, bz + 9.4, Y + 5, 3.2, true, 0x5a5a68, 0xb43a30, 0.5);
+  m.box(bx + 5.2, Y, bz - 0.12, bx + 8.8, Y + 3.4, bz, 0xf4ecd8, 0xf4ecd8);
+  c.building(bx, bz, bx + 14, bz + 9, 8.2);
+  c.collide(bx, bz, bx + 14, bz + 9, Y + 8.2);
+  c.caster(bx + 7, bz + 4.5, 14, 9, 6);
+  const sx = bx + 17;
+  m.box(sx, Y, bz + 2, sx + 4, Y + 9, bz + 6, 0xc8ccd8, 0x9a9eb0);
+  m.box(sx - 0.3, Y + 9, bz + 1.7, sx + 4.3, Y + 10, bz + 6.3, 0x8a8ea0, 0x70748a);
+  c.collide(sx, bz + 2, sx + 4, bz + 6, Y + 10);
+  c.caster(sx + 2, bz + 4, 4, 4, 9);
+  for (let i = 0; i < 6; i++) {
+    const hx = bx + rng.range(0, 12);
+    const hz = bz + 11 + rng.range(0, 2);
+    m.box(hx, Y, hz, hx + 1.8, Y + 1.2, hz + 1.2, 0xe0c060, 0xc0a040);
+    c.collide(hx, hz, hx + 1.8, hz + 1.2, Y + 1.2);
+  }
+  // farmhouse
+  const fx = r.x0 + 4;
+  const fz = (r.z0 + r.z1) / 2 + 2;
+  m.box(fx, Y, fz, fx + 7, Y + 3.4, fz + 5, 0xf6f0e0, 0xdcd4c0, { win: true, seed: 4, vBase: Y, noTop: true });
+  m.gable(fx, fz, fx + 7, fz + 5, Y + 3.4, 2, true, 0x7a4a3a, 0xf6f0e0, 0.5);
+  c.building(fx, fz, fx + 7, fz + 5, 5.4);
+  c.collide(fx, fz, fx + 7, fz + 5, Y + 5.4);
+  for (let i = 0; i < 4; i++) c.tree(rng.range(r.x0 + 2, r.x1 - 2), rng.range(r.z1 - 6, r.z1 - 1.5), 0.2);
+}
+
+// -------------------------------------------------------------------- port
+export function genPort(c: DCtx, r: Rect): void {
+  const { m, rng } = c;
+  m.flat(r.x0, r.z0, r.x1, r.z1, YY, 0x8a8898);
+  m.flat(r.x0 + 0.5, r.z0 + 0.5, r.x1 - 0.5, r.z1 - 0.5, YY + 0.004, 0x9a98a8);
+  const cols: Hex[] = [0xd8453a, 0x3a6ad8, 0xe0a030, 0x3a9a5a, 0xb0b0c0, 0x8a4ad0];
+  // container stacks in rows
+  for (let ix = 0; ix < 3; ix++) {
+    for (let iz = 0; iz < 3; iz++) {
+      const x = r.x0 + 3 + ix * 11;
+      const z = r.z0 + 3 + iz * 6.8;
+      if (x + 8.5 > r.x1 - 2 || z + 3.2 > r.z1 - 14) continue;
+      const lv = 1 + rng.int(3);
+      const col = rng.pick(cols);
+      for (let l = 0; l < lv; l++) {
+        const cc = rng.chance(0.6) ? col : rng.pick(cols);
+        m.box(x, Y + l * 2.5, z, x + 8.5, Y + (l + 1) * 2.5, z + 3.2, cc, shade(cc, 0.78), { win: false, cut: 0 });
+        // door end ribs
+        m.box(x + 8.5, Y + l * 2.5 + 0.1, z + 0.2, x + 8.58, Y + (l + 1) * 2.5 - 0.1, z + 3.0, shade(cc, 0.6), shade(cc, 0.6), { cut: 0 });
+      }
+      c.collide(x, z, x + 8.5, z + 3.2, Y + lv * 2.5);
+      c.caster(x + 4.25, z + 1.6, 8.5, 3.2, lv * 2.5);
+    }
+  }
+  // gantry crane at the water side (low z side)
+  const gx = r.x0 + 6;
+  const gz = r.z1 - 9;
+  for (const px of [gx, gx + 18]) {
+    m.box(px, Y, gz, px + 0.8, Y + 11, gz + 0.8, 0xd8a030, 0xb08020, { cut: 0 });
+    m.box(px, Y, gz + 4, px + 0.8, Y + 11, gz + 4.8, 0xd8a030, 0xb08020, { cut: 0 });
+    c.collide(px, gz, px + 0.8, gz + 0.8, Y + 11);
+    c.collide(px, gz + 4, px + 0.8, gz + 4.8, Y + 11);
+  }
+  m.box(gx - 1, Y + 11, gz - 0.5, gx + 19.8, Y + 12.2, gz + 5.3, 0xd8a030, 0xb08020, { cut: 0 });
+  m.box(gx + 8, Y + 9.4, gz + 1.6, gx + 11, Y + 11, gz + 3.2, 0x3a3a4a, 0x2a2a3a, { cut: 0 });
+  // warehouse on the far side
+  const wx = r.x1 - 24;
+  const wz = r.z0 + 3;
+  m.box(wx, Y, wz, wx + 20, Y + 5, wz + 10, 0xb8bccc, 0x8e92a8, { win: true, seed: 2, vBase: Y, noTop: true });
+  m.gable(wx - 0.3, wz - 0.3, wx + 20.3, wz + 10.3, Y + 5, 1.4, true, 0x6a6e84, 0xb8bccc, 0.5);
+  c.building(wx, wz, wx + 20, wz + 10, 6.4);
+  c.collide(wx, wz, wx + 20, wz + 10, Y + 6.4);
+  c.caster(wx + 10, wz + 5, 20, 10, 5);
+  // bollards along the quay
+  for (let x = r.x0 + 2; x < r.x1 - 1; x += 7) m.box(x, Y, r.z1 - 1, x + 0.5, Y + 0.6, r.z1 - 0.5, 0x2a2a38, 0x2a2a38, { cut: 0 });
+}
+
+// --------------------------------------------------------------------- key
+export function genKey(c: DCtx, r: Rect): void {
+  const { m, rng } = c;
+  m.flat(r.x0, r.z0, r.x1, r.z1, YY, 0xe6d29a);
+  m.flat(r.x0 + 4, r.z0 + 4, r.x1 - 4, r.z1 - 4, YY + 0.004, 0x78b858);
+  const pastel: Hex[] = [0xf6a8b8, 0x9ad8e8, 0xf8e08a, 0xb8e6a0, 0xd0b0f0];
+  const cx = (r.x0 + r.x1) / 2;
+  const cz = (r.z0 + r.z1) / 2;
+  const spots: [number, number][] = [[cx - 12, cz - 12], [cx + 4, cz - 12], [cx - 12, cz + 4], [cx + 4, cz + 4]];
+  for (const [x, z] of spots) {
+    if (!rng.chance(0.85)) continue;
+    const col = rng.pick(pastel);
+    const hw = 8;
+    const hd = 6.5;
+    // stilts, raised floor, porch deck
+    for (const [px, pz] of [[x, z], [x + hw - 0.4, z], [x, z + hd - 0.4], [x + hw - 0.4, z + hd - 0.4]]) m.box(px, Y, pz, px + 0.4, Y + 1.2, pz + 0.4, K.woodD, K.woodD);
+    m.box(x - 0.5, Y + 1.2, z - 0.5, x + hw + 0.5, Y + 1.4, z + hd + 0.5, K.wood, 0xb98650);
+    m.box(x, Y + 1.4, z, x + hw, Y + 4.8, z + hd, col, shade(col, 0.85), { win: true, seed: rng.int(40), vBase: Y + 1.4, noTop: true });
+    m.gable(x - 0.5, z - 0.5, x + hw + 0.5, z + hd + 0.5, Y + 4.8, 2, true, rng.pick([0xe8e8f0, 0x6a9ab8, 0xc8603a]), col, 0.55);
+    m.box(x + 3, Y + 1.4, z - 2.0, x + 7, Y + 1.5, z - 0.5, K.wood, 0xb98650);
+    c.building(x, z, x + hw, z + hd, 6.8 + 1.4);
+    c.collide(x - 0.5, z - 0.5, x + hw + 0.5, z + hd + 0.5, Y + 6.8);
+    c.caster(x + hw / 2, z + hd / 2, hw, hd, 5);
+  }
+  for (let i = 0; i < 9; i++) {
+    const tx = rng.range(r.x0 + 2, r.x1 - 2);
+    const tz = rng.range(r.z0 + 2, r.z1 - 2);
+    if (spots.some(([x, z]) => tx > x - 2 && tx < x + 10 && tz > z - 3 && tz < z + 8.5)) continue;
     c.tree(tx, tz, 1);
   }
 }

@@ -245,8 +245,15 @@ export class GlowBatch {
     this.colAttr = new THREE.InstancedBufferAttribute(this.col, 3);
     this.colAttr.setUsage(THREE.DynamicDrawUsage);
     this.mesh.instanceColor = this.colAttr;
+    this.shape = new Float32Array(cap);
+    this.shapeAttr = new THREE.InstancedBufferAttribute(this.shape, 1);
+    this.shapeAttr.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aShape', this.shapeAttr);
     this.mesh.count = 0;
   }
+
+  private shape: Float32Array;
+  private shapeAttr: THREE.InstancedBufferAttribute;
 
   private put(i: number, x: number, y: number, z: number, sx: number, sz: number, yaw: number, r: number, g: number, b: number): void {
     const a = this.arr;
@@ -272,10 +279,15 @@ export class GlowBatch {
     this.col[i * 3] = r;
     this.col[i * 3 + 1] = g;
     this.col[i * 3 + 2] = b;
+    this.shape[i] = this.curShape;
   }
 
+  private curShape = 0;
+
   addStatic(x: number, y: number, z: number, sx: number, sz: number, r: number, g: number, b: number): void {
+    this.curShape = 0;
     this.put(this.nStatic++, x, y, z, sx, sz, 0, r, g, b);
+    this.shapeAttr.needsUpdate = true;
     this.n = this.nStatic;
   }
 
@@ -283,8 +295,10 @@ export class GlowBatch {
     this.n = this.nStatic;
   }
 
-  add(x: number, y: number, z: number, sx: number, sz: number, yaw: number, r: number, g: number, b: number): void {
+  /** shape 0 = soft pool, 1 = headlight cone (apex at the local -z end, i.e. behind the lit area) */
+  add(x: number, y: number, z: number, sx: number, sz: number, yaw: number, r: number, g: number, b: number, shape = 0): void {
     if (this.n >= this.cap) return;
+    this.curShape = shape;
     this.put(this.n++, x, y, z, sx, sz, yaw, r, g, b);
   }
 
@@ -292,6 +306,7 @@ export class GlowBatch {
     this.mesh.count = this.n;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.colAttr.needsUpdate = true;
+    this.shapeAttr.needsUpdate = true;
   }
 }
 
@@ -387,16 +402,17 @@ export class BeamBatch {
   }
 }
 
-/** Emissive signal heads, recoloured only when a light changes phase. */
+/** One lit lens per signal head: a small emissive box that slides to the red / amber / green slot. */
 export class TrafficLights {
   readonly mesh: THREE.InstancedMesh;
   private col: Float32Array;
   private colAttr: THREE.InstancedBufferAttribute;
   private last: Int8Array;
+  private mat = new THREE.Matrix4();
 
   constructor(private city: City) {
     const b = new MeshBuilder();
-    b.box(-0.28, 0, -0.28, 0.28, 0.6, 0.28, 0xffffff, 0xffffff, { emit: 1, paint: 1 });
+    b.box(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0xffffff, 0xffffff, { emit: 1, paint: 1, cut: 0 });
     const n = city.tlights.length;
     this.mesh = new THREE.InstancedMesh(b.build(), makeWorldMaterial(false), n);
     this.mesh.frustumCulled = false;
@@ -404,13 +420,6 @@ export class TrafficLights {
     this.colAttr = new THREE.InstancedBufferAttribute(this.col, 3);
     this.mesh.instanceColor = this.colAttr;
     this.last = new Int8Array(n).fill(-1);
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < n; i++) {
-      const t = city.tlights[i];
-      m.makeTranslation(t.x, CURB_H + 4.2, t.z);
-      this.mesh.setMatrixAt(i, m);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
   }
 
   update(time: number): void {
@@ -422,10 +431,25 @@ export class TrafficLights {
       if (st === this.last[k]) continue;
       this.last[k] = st;
       dirty = true;
+      // slot heights above the curb: red top, amber middle, green bottom
+      const y = CURB_H + (st === 2 ? 4.45 : st === 1 ? 4.2 : 3.95);
+      const e = this.mat.elements;
+      this.mat.identity();
+      // lens is wide across the traffic axis' faces, thin in the other direction
+      e[0] = t.axis === 0 ? 0.56 : 0.34;
+      e[5] = 0.2;
+      e[10] = t.axis === 0 ? 0.34 : 0.56;
+      e[12] = t.hx;
+      e[13] = y;
+      e[14] = t.hz;
+      this.mesh.setMatrixAt(k, this.mat);
       this.col[k * 3] = st === 0 ? 0.2 : 1;
       this.col[k * 3 + 1] = st === 0 ? 1 : st === 1 ? 0.8 : 0.15;
       this.col[k * 3 + 2] = st === 0 ? 0.4 : 0.1;
     }
-    if (dirty) this.colAttr.needsUpdate = true;
+    if (dirty) {
+      this.colAttr.needsUpdate = true;
+      this.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }

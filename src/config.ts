@@ -1,5 +1,5 @@
 /** Global tunables for the city layout and camera. World units ~ metres. */
-export const BLOCKS = 9;           // city is BLOCKS x BLOCKS blocks
+export const BLOCKS = 12;          // city is BLOCKS x BLOCKS blocks (some are sea)
 export const P = 46;               // block pitch (road centre to road centre)
 export const ROAD_W = 12;
 export const HALF_ROAD = ROAD_W / 2;

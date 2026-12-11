@@ -18,6 +18,8 @@ export interface BoxOpt {
   bottom?: boolean;
   noSides?: boolean;
   noTop?: boolean;
+  /** force (1) or forbid (0) the see-through cutaway for this box */
+  cut?: number;
 }
 
 /**
@@ -30,6 +32,9 @@ export class MeshBuilder {
   private c: number[] = [];
   private uv: number[] = [];
   private fx: number[] = [];
+  private cutA: number[] = [];
+  /** 1 = this geometry may dissolve to reveal the player (large solids only) */
+  cutF = 0;
   private idx: number[] = [];
   private vc = 0;
 
@@ -39,6 +44,7 @@ export class MeshBuilder {
     this.c.push(R(col), G(col), B(col));
     this.uv.push(u, v);
     this.fx.push(f0, f1, f2);
+    this.cutA.push(this.cutF);
     return this.vc++;
   }
 
@@ -69,6 +75,13 @@ export class MeshBuilder {
     const pa = o.paint ?? 0;
     const sd = o.seed ?? 0;
     const vb = o.vBase ?? 0;
+    const prevCut = this.cutF;
+    this.cutF = o.cut !== undefined ? o.cut : (y1 - y0 >= 3 && (x1 - x0) * (z1 - z0) >= 24 ? 1 : 0);
+    this.boxFaces(x0, y0, z0, x1, y1, z1, top, side, o, win, em, pa, sd, vb);
+    this.cutF = prevCut;
+  }
+
+  private boxFaces(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, top: Hex, side: Hex, o: BoxOpt, win: number, em: number, pa: number, sd: number, vb: number): void {
     if (!o.noTop) this.face([x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0], 0, 1, 0, top, null, 0, em, pa);
     if (o.bottom) this.face([x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1], 0, -1, 0, side, null, 0, em, pa);
     if (o.noSides) return;
@@ -143,6 +156,13 @@ export class MeshBuilder {
    */
   gable(x0: number, z0: number, x1: number, z1: number, y: number, rise: number, alongX: boolean, roof: Hex, wall: Hex, over = 0.5): void {
     const yr = y + rise;
+    const prevCut = this.cutF;
+    this.cutF = (x1 - x0) * (z1 - z0) >= 24 ? 1 : 0;
+    this.gableFaces(x0, z0, x1, z1, y, rise, alongX, roof, wall, over, yr);
+    this.cutF = prevCut;
+  }
+
+  private gableFaces(x0: number, z0: number, x1: number, z1: number, y: number, rise: number, alongX: boolean, roof: Hex, wall: Hex, over: number, yr: number): void {
     if (alongX) {
       const zm = (z0 + z1) / 2;
       const hd = (z1 - z0) / 2 + over;
@@ -195,6 +215,7 @@ export class MeshBuilder {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('aFx', new THREE.Float32BufferAttribute(this.fx, 3));
+    g.setAttribute('aCut', new THREE.Float32BufferAttribute(this.cutA, 1));
     g.setIndex(new THREE.Uint32BufferAttribute(this.idx, 1));
     g.computeBoundingSphere();
     return g;

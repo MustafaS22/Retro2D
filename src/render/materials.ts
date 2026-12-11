@@ -26,7 +26,8 @@ float bayer4(vec2 p){
 }`;
 
 const WORLD_VS = /* glsl */ `
-attribute vec3 aFx;
+attribute vec3 aFx; attribute float aCut;
+varying float vCut;
 varying vec3 vN; varying vec3 vCol; varying vec2 vUv; varying vec3 vFx; varying vec3 vW; varying vec3 vL; varying vec3 vInst;
 void main(){
   vec4 p = vec4(position, 1.0);
@@ -41,7 +42,7 @@ void main(){
   vN = normalize(mat3(modelMatrix) * n);
   vCol = color;
   vUv = uv;
-  vFx = aFx;
+  vFx = aFx; vCut = aCut;
   #ifdef USE_INSTANCING_COLOR
     vInst = instanceColor;
   #else
@@ -54,13 +55,14 @@ const WORLD_FS = /* glsl */ `
 uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uShadowCol;
 uniform float uGlow; uniform float uTime;
 uniform vec3 uCamRight; uniform vec3 uCamUp; uniform vec3 uCamFwd; uniform vec3 uPlayer;
+varying float vCut;
 varying vec3 vN; varying vec3 vCol; varying vec2 vUv; varying vec3 vFx; varying vec3 vW; varying vec3 vL; varying vec3 vInst;
 ${BAYER}
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main(){
   #ifdef CUTAWAY
     // see-through only for surfaces that truly sit between camera and player, above head height
-    if (vW.y > uPlayer.y + 1.3) {
+    if (vCut > 0.5 && vW.y > uPlayer.y + 1.3) {
       vec3 d = vW - uPlayer;
       float sx = dot(d, uCamRight);
       float sy = dot(d, uCamUp) - 0.9;
@@ -203,15 +205,32 @@ uniform vec3 uShadowTint; uniform float uShadowAlpha;
 void main(){ gl_FragColor = vec4(uShadowTint, uShadowAlpha); }`;
 
 const GLOW_VS = /* glsl */ `
-varying vec2 vUv; varying vec3 vC;
-void main(){ vUv = uv; vC = instanceColor; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }`;
+attribute float aShape;
+varying vec2 vUv; varying vec3 vC; varying float vS;
+void main(){ vUv = uv; vC = instanceColor; vS = aShape; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }`;
 const GLOW_FS = /* glsl */ `
 uniform float uGlow;
-varying vec2 vUv; varying vec3 vC;
+varying vec2 vUv; varying vec3 vC; varying float vS;
+${BAYER}
 void main(){
-  float v = 1.0 - length(vUv * 2.0 - 1.0);
-  v = floor(clamp(v, 0.0, 1.0) * 4.0) / 4.0;
-  gl_FragColor = vec4(vC * v * uGlow, 1.0);
+  float v;
+  float x = vUv.x * 2.0 - 1.0;
+  if (vS > 0.5) {
+    // headlight cone: apex at uv.y = 1, widening and fading away from the car
+    float t = 1.0 - vUv.y;
+    float half_ = mix(0.10, 1.0, pow(t, 0.8));
+    float side = 1.0 - smoothstep(0.35, 1.0, abs(x) / half_);
+    float along = pow(1.0 - t, 1.5) * smoothstep(0.0, 0.06, t);
+    v = side * along * 0.95;
+  } else {
+    // soft lamp pool: smooth falloff, tight core
+    float d = length(vec2(x, vUv.y * 2.0 - 1.0));
+    v = pow(clamp(1.0 - d, 0.0, 1.0), 1.7);
+  }
+  // 6-level ordered dither instead of hard bands
+  float q = floor(v * 6.0 + bayer4(gl_FragCoord.xy)) / 6.0;
+  if (q <= 0.0) discard;
+  gl_FragColor = vec4(vC * q * uGlow, 1.0);
 }`;
 
 const BEAM_VS = /* glsl */ `

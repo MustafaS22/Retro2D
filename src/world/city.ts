@@ -1,35 +1,12 @@
 import * as THREE from 'three';
-import { BLOCKS, CORNER, CURB_H, HALF_ROAD, NODES, P, PARK_OFF, WALL_PAD, WORLD } from '../config';
+import { BLOCKS, CORNER, CURB_H, HALF_ROAD, NODES, P, PARK_OFF, WORLD } from '../config';
 import { Rng } from '../util/math';
 import { MeshBuilder, type Hex } from '../render/builder';
-import { genBeach, genCommercial, genGas, genHouses, genMarina, genTrailers, type DCtx } from './districts';
+import { genBeach, genCommercial, genFarm, genGas, genHouses, genKey, genMarina, genPort, genSwamp, genTrailers, type DCtx } from './districts';
+import { Blk, blockGrid, edgeH, edgeV, isBridgeH, isLand, linked, nodeDeg, nodeOk } from './layout';
+import * as PR from './props';
 
-export const enum Blk {
-  Buildings = 0,
-  Park = 1,
-  Stunt = 2,
-  Lot = 3,
-  Houses = 4,
-  Trailer = 5,
-  Commercial = 6,
-  Gas = 7,
-  Marina = 8,
-  Beach = 9,
-}
-
-/** district map, row = block z, col = block x */
-const DISTRICTS = [
-  'BBMMBBBBB',
-  'BHHCCLHHB',
-  'HHTHCDDHH',
-  'HHHCDDGHH',
-  'THHCPDDHT',
-  'HSHHCDHHH',
-  'HTHHCHHTH',
-  'BHHHHHHHB',
-  'BBMBBBMBB',
-];
-const DCODE: Record<string, number> = { B: 9, M: 8, H: 4, T: 5, C: 6, G: 7, D: 0, P: 1, S: 2, L: 3 };
+export { Blk };
 
 export interface Building {
   x0: number;
@@ -67,6 +44,9 @@ export interface TLight {
   i: number;
   j: number;
   axis: number;
+  /** centre of the signal housing hanging over the lane */
+  hx: number;
+  hz: number;
 }
 
 /** Collision probe: circle with in/out position and last contact normal. */
@@ -103,6 +83,7 @@ const C = {
   path: 0xc4bca6,
   water: 0x3f78c8,
   hazard: 0xf0c030,
+  bridge: 0x4a4860,
 };
 const BUILD_COLS: Hex[] = [0xf0907c, 0xf4e4b4, 0x7ccfc2, 0xf0b4cc, 0x9cc4ee, 0xf0cc68, 0xe6dccc, 0x98cf84, 0xe8a060, 0xc8a0e0];
 const NEON: Hex[] = [0xff4fa8, 0x4fe8ff, 0xffe14f, 0x7dff6a, 0xff7a3a, 0xb08aff];
@@ -130,6 +111,8 @@ export class City {
   /** animated-water surfaces (ocean, marina basins, pond) are built separately and drawn with the water shader */
   waterGeo: THREE.BufferGeometry | null = null;
   private wm = new MeshBuilder();
+  /** street props (lamps, signals, hydrants…) never dissolve; they live in their own mesh */
+  private pm!: MeshBuilder;
   readonly spawn = { x: 0, z: 0 };
   readonly startCar: Spot = { x: 0, z: 0, yaw: 0 };
   readonly spray = { x: 0, z: 0 };
@@ -156,8 +139,7 @@ export class City {
   pedNodeCount = 0;
 
   constructor() {
-    this.blockType = new Array(BLOCKS * BLOCKS).fill(Blk.Buildings);
-    for (let bj = 0; bj < BLOCKS; bj++) for (let bi = 0; bi < BLOCKS; bi++) this.blockType[bj * BLOCKS + bi] = DCODE[DISTRICTS[bj][bi]] as Blk;
+    this.blockType = blockGrid.slice();
     for (let i = 0; i < GW * GW; i++) {
       this.bGrid.push([]);
       this.cGrid.push([]);
@@ -312,6 +294,7 @@ export class City {
 
   /** traffic light state for traffic moving along `axis` (0: along x, 1: along z). 0 green 1 yellow 2 red */
   light(i: number, j: number, axis: number, t: number): number {
+    if (nodeDeg(i, j) < 3) return 0;
     const ph = (t + ((i * 7 + j * 13) % 6) * 3) % 18;
     let ewState: number;
     if (ph < 7) ewState = 0;
@@ -328,70 +311,158 @@ export class City {
   /** Build the static world mesh plus all colliders / spawn data. */
   build(): THREE.BufferGeometry {
     const m = new MeshBuilder();
+    this.pm = m;
     const rng = this.rng;
     const far = 420;
-    // ocean all around, a sand beach ring inside the sea wall, grass in the town itself
     this.wm.flat(-far, -far, WORLD + far, WORLD + far, -0.02, C.grassFar);
-    for (const [d, col, y] of [[WALL_PAD + 9, C.foam, -0.012], [WALL_PAD + 5, C.wetSand, -0.006]] as const) {
-      m.flat(-d, -d, WORLD + d, WORLD + d, y, col);
-    }
-    m.flat(-WALL_PAD, -WALL_PAD, WORLD + WALL_PAD, WORLD + WALL_PAD, 0, C.sand);
-    const g0 = -HALF_ROAD - 1;
-    m.flat(g0, g0, WORLD - g0, WORLD - g0, 0.004, C.grass);
+    this.coast(m, rng);
 
-    // roads
-    for (let k = 0; k < NODES; k++) {
-      m.flat(-HALF_ROAD, k * P - HALF_ROAD, WORLD + HALF_ROAD, k * P + HALF_ROAD, 0.03, C.road);
-      m.flat(k * P - HALF_ROAD, -HALF_ROAD, k * P + HALF_ROAD, WORLD + HALF_ROAD, 0.031, C.road);
+    // roads exist only where a road edge touches land (or a causeway crosses water)
+    for (let j = 0; j < NODES; j++) {
+      for (let i = 0; i < NODES; i++) {
+        if (nodeOk(i, j)) m.flat(i * P - HALF_ROAD, j * P - HALF_ROAD, i * P + HALF_ROAD, j * P + HALF_ROAD, 0.03, C.road);
+        if (edgeH(i, j)) m.flat(i * P + HALF_ROAD, j * P - HALF_ROAD, (i + 1) * P - HALF_ROAD, j * P + HALF_ROAD, 0.03, isBridgeH(i, j) ? C.bridge : C.road);
+        if (edgeV(i, j)) m.flat(i * P - HALF_ROAD, j * P + HALF_ROAD, i * P + HALF_ROAD, (j + 1) * P - HALF_ROAD, 0.03, C.road);
+      }
     }
     this.roadMarkings(m);
-    // dark gutter strips along both road edges (between intersections only) give the curb a crisp base
-    for (let k = 0; k < NODES; k++) {
-      for (let s = 0; s < BLOCKS; s++) {
-        const a = s * P + HALF_ROAD;
-        const b = (s + 1) * P - HALF_ROAD;
-        for (const o of [-1, 1]) {
-          const e = k * P + o * (HALF_ROAD - 0.35);
-          m.flat(a, e - 0.35, b, e + 0.35, 0.045, C.gutter);
-          m.flat(e - 0.35, a, e + 0.35, b, 0.046, C.gutter);
+    // dark gutter strips along road edges that have a sidewalk beside them
+    for (let j = 0; j < NODES; j++) {
+      for (let i = 0; i < NODES; i++) {
+        if (edgeH(i, j)) {
+          const a = i * P + HALF_ROAD;
+          const b = (i + 1) * P - HALF_ROAD;
+          if (isLand(i, j - 1)) m.flat(a, j * P - HALF_ROAD + 0.0, b, j * P - HALF_ROAD + 0.7, 0.045, C.gutter);
+          if (isLand(i, j)) m.flat(a, j * P + HALF_ROAD - 0.7, b, j * P + HALF_ROAD, 0.045, C.gutter);
+        }
+        if (edgeV(i, j)) {
+          const a = j * P + HALF_ROAD;
+          const b = (j + 1) * P - HALF_ROAD;
+          if (isLand(i - 1, j)) m.flat(i * P - HALF_ROAD, a, i * P - HALF_ROAD + 0.7, b, 0.046, C.gutter);
+          if (isLand(i, j)) m.flat(i * P + HALF_ROAD - 0.7, a, i * P + HALF_ROAD, b, 0.046, C.gutter);
         }
       }
     }
     for (let bj = 0; bj < BLOCKS; bj++) {
-      for (let bi = 0; bi < BLOCKS; bi++) this.buildBlock(m, bi, bj, rng);
+      for (let bi = 0; bi < BLOCKS; bi++) if (isLand(bi, bj)) this.buildBlock(m, bi, bj, rng);
     }
+    this.seaEdges(m);
     this.streetFurniture(m);
-    this.perimeter(m, rng);
+    this.perimeter();
     this.buildPedGraph();
     this.makeSpots(rng);
 
     // start location: south sidewalk of the central park
-    const mid = (BLOCKS >> 1) + 0.5;
-    this.spawn.x = mid * P;
-    this.spawn.z = ((BLOCKS >> 1) + 1) * P - 7.4;
-    this.startCar.x = mid * P + 6;
-    this.startCar.z = ((BLOCKS >> 1) + 1) * P - PARK_OFF;
+    this.spawn.x = 6.5 * P;
+    this.spawn.z = 6 * P - 7.4;
+    this.startCar.x = 6.5 * P + 6;
+    this.startCar.z = 6 * P - PARK_OFF;
     this.startCar.yaw = Math.PI / 2;
     this.waterGeo = this.wm.build();
     return m.build();
+  }
+
+  /** ragged sand shoals and foam where the island meets the sea, so the coast is not a straight line */
+  private coast(m: MeshBuilder, rng: Rng): void {
+    const sides: [number, number][] = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    for (let bj = -1; bj <= BLOCKS; bj++) {
+      for (let bi = -1; bi <= BLOCKS; bi++) {
+        if (isLand(bi, bj)) continue;
+        const x0 = bi * P + HALF_ROAD;
+        const z0 = bj * P + HALF_ROAD;
+        const x1 = (bi + 1) * P - HALF_ROAD;
+        const z1 = (bj + 1) * P - HALF_ROAD;
+        for (const [dx, dz] of sides) {
+          if (!isLand(bi + dx, bj + dz)) continue;
+          // the shared side runs along `t`; shoals fan out into the water block
+          const n = Math.floor(P / 4.5);
+          for (let k = 0; k < n; k++) {
+            const t = 2 + k * 4.5 + rng.range(-0.6, 0.6);
+            const depth = rng.range(2.5, 13) * (k % 5 === 0 ? 0.4 : 1);
+            const wid = rng.range(3.4, 5.6);
+            let ax: number, az: number, bx: number, bz: number;
+            if (dx !== 0) {
+              const edge = dx > 0 ? x1 : x0; // block side that touches land
+              const along = z0 + t;
+              ax = dx > 0 ? edge - depth : edge;
+              bx = dx > 0 ? edge : edge + depth;
+              az = along;
+              bz = along + wid;
+            } else {
+              const edge = dz > 0 ? z1 : z0;
+              const along = x0 + t;
+              az = dz > 0 ? edge - depth : edge;
+              bz = dz > 0 ? edge : edge + depth;
+              ax = along;
+              bx = along + wid;
+            }
+            // outer foam, wet sand, dry sand (each inset), all barely above the water plane
+            m.flat(ax - 0.5, az - 0.5, bx + 0.5, bz + 0.5, -0.016, C.foam);
+            m.flat(ax, az, bx, bz, -0.012, C.wetSand);
+            if (depth > 6) m.flat(ax + (dx < 0 ? 0 : depth * 0.35), az + (dz < 0 ? 0 : depth * 0.35), bx - (dx > 0 ? 0 : depth * 0.35), bz - (dz > 0 ? 0 : depth * 0.35), -0.008, C.sand);
+          }
+        }
+      }
+    }
+  }
+
+  /** colliders keep everything out of the sea; low rails and causeway details dress the road edges */
+  private seaEdges(m: MeshBuilder): void {
+    const HR = HALF_ROAD;
+    const TOP = 40;
+    for (let bj = 0; bj < BLOCKS; bj++) {
+      for (let bi = 0; bi < BLOCKS; bi++) {
+        if (isLand(bi, bj)) continue;
+        this.addBox(bi * P + HR, bj * P + HR, (bi + 1) * P - HR, (bj + 1) * P - HR, TOP);
+      }
+    }
+    for (let j = 0; j < NODES; j++) {
+      for (let i = 0; i < NODES; i++) {
+        if (!nodeOk(i, j)) this.addBox(i * P - HR, j * P - HR, i * P + HR, j * P + HR, TOP);
+        if (i < BLOCKS && !edgeH(i, j)) this.addBox(i * P + HR, j * P - HR, (i + 1) * P - HR, j * P + HR, TOP);
+        if (j < BLOCKS && !edgeV(i, j)) this.addBox(i * P - HR, j * P + HR, i * P + HR, (j + 1) * P - HR, TOP);
+      }
+    }
+    // rails where an existing road runs beside the sea
+    for (let j = 0; j < NODES; j++) {
+      for (let i = 0; i < NODES; i++) {
+        if (edgeH(i, j)) {
+          const a = i * P + HR;
+          const b = (i + 1) * P - HR;
+          if (!isLand(i, j - 1)) PR.railing(m, a, j * P - HR, b, j * P - HR + 0.5);
+          if (!isLand(i, j)) PR.railing(m, a, j * P + HR - 0.5, b, j * P + HR);
+        }
+        if (edgeV(i, j)) {
+          const a = j * P + HR;
+          const b = (j + 1) * P - HR;
+          if (!isLand(i - 1, j)) PR.railing(m, i * P - HR, a, i * P - HR + 0.5, b);
+          if (!isLand(i, j)) PR.railing(m, i * P + HR - 0.5, a, i * P + HR, b);
+        }
+        if (!nodeOk(i, j)) continue;
+        // road ends at the water: close the missing arms
+        if (!linked(i, j, i + 1, j)) PR.railing(m, i * P + HR - 0.5, j * P - HR, i * P + HR, j * P + HR);
+        if (!linked(i, j, i - 1, j)) PR.railing(m, i * P - HR, j * P - HR, i * P - HR + 0.5, j * P + HR);
+        if (!linked(i, j, i, j + 1)) PR.railing(m, i * P - HR, j * P + HR - 0.5, i * P + HR, j * P + HR);
+        if (!linked(i, j, i, j - 1)) PR.railing(m, i * P - HR, j * P - HR, i * P + HR, j * P - HR + 0.5);
+      }
+    }
   }
 
   private roadMarkings(m: MeshBuilder): void {
     const y = 0.05;
     for (let i = 0; i < NODES; i++) {
       for (let j = 0; j < NODES; j++) {
+        if (nodeDeg(i, j) < 3) continue;
         const x = i * P;
         const z = j * P;
-        // arms: [dx,dz]
         const arms: [number, number][] = [];
-        if (i > 0) arms.push([-1, 0]);
-        if (i < NODES - 1) arms.push([1, 0]);
-        if (j > 0) arms.push([0, -1]);
-        if (j < NODES - 1) arms.push([0, 1]);
+        if (linked(i, j, i - 1, j)) arms.push([-1, 0]);
+        if (linked(i, j, i + 1, j)) arms.push([1, 0]);
+        if (linked(i, j, i, j - 1)) arms.push([0, -1]);
+        if (linked(i, j, i, j + 1)) arms.push([0, 1]);
         for (const [dx, dz] of arms) {
           const px = -dz;
           const pz = dx;
-          // crosswalk stripes (parallel to travel direction)
           for (let s = -4; s <= 4; s++) {
             const off = s * 1.25;
             const cx = x + dx * 8 + px * off;
@@ -401,7 +472,6 @@ export class City {
             if (dx !== 0) m.flat(cx - hl, cz - hw, cx + hl, cz + hw, y, C.white);
             else m.flat(cx - hw, cz - hl, cx + hw, cz + hl, y, C.white);
           }
-          // stop line on the incoming right lane
           const rx = -dz;
           const rz = dx;
           const sxm = x + dx * 10.2 + rx * 3.0;
@@ -411,19 +481,23 @@ export class City {
         }
       }
     }
-    // dashed white centre line + solid white edge lines per segment (reference look)
     for (let k = 0; k < NODES; k++) {
-      for (let s = 0; s < NODES - 1; s++) {
+      for (let s = 0; s < BLOCKS; s++) {
         const a = s * P + 12;
         const b = (s + 1) * P - 12;
-        for (let t = a + 0.5; t + 2.4 < b; t += 5) {
-          m.flat(t, k * P - 0.14, t + 2.4, k * P + 0.14, y, C.white);
-          m.flat(k * P - 0.14, t, k * P + 0.14, t + 2.4, y, C.white);
+        if (edgeH(s, k)) {
+          for (let t = a + 0.5; t + 2.4 < b; t += 5) m.flat(t, k * P - 0.14, t + 2.4, k * P + 0.14, y, C.white);
+          for (const o of [-1, 1]) {
+            const e = k * P + o * (HALF_ROAD - 1.1);
+            m.flat(a, e - 0.1, b, e + 0.1, y, C.white);
+          }
         }
-        for (const o of [-1, 1]) {
-          const e = k * P + o * (HALF_ROAD - 1.1);
-          m.flat(a, e - 0.1, b, e + 0.1, y, C.white);
-          m.flat(e - 0.1, a, e + 0.1, b, y, C.white);
+        if (edgeV(k, s)) {
+          for (let t = a + 0.5; t + 2.4 < b; t += 5) m.flat(k * P - 0.14, t, k * P + 0.14, t + 2.4, y, C.white);
+          for (const o of [-1, 1]) {
+            const e = k * P + o * (HALF_ROAD - 1.1);
+            m.flat(e - 0.1, a, e + 0.1, b, y, C.white);
+          }
         }
       }
     }
@@ -571,6 +645,10 @@ export class City {
     else if (type === Blk.Commercial) genCommercial(ctx, r);
     else if (type === Blk.Gas) genGas(ctx, r);
     else if (type === Blk.Marina) genMarina(ctx, r);
+    else if (type === Blk.Swamp) genSwamp(ctx, r);
+    else if (type === Blk.Farm) genFarm(ctx, r);
+    else if (type === Blk.Port) genPort(ctx, r);
+    else if (type === Blk.Key) genKey(ctx, r);
     else genBeach(ctx, r);
   }
 
@@ -682,82 +760,127 @@ export class City {
   }
 
   private streetFurniture(m: MeshBuilder): void {
-    const pole = 0x6a6682;
-    // lamps mid-segment on both sides
-    const addLamp = (x: number, z: number, tx: number, tz: number): void => {
-      m.box(x - 0.11, CURB_H, z - 0.11, x + 0.11, CURB_H + 4.8, z + 0.11, pole, pole);
-      const hx = x + tx * 1.3;
-      const hz = z + tz * 1.3;
-      m.box(Math.min(x, hx) - 0.07, CURB_H + 4.7, Math.min(z, hz) - 0.07, Math.max(x, hx) + 0.07, CURB_H + 4.85, Math.max(z, hz) + 0.07, pole, pole);
-      m.box(hx - 0.3, CURB_H + 4.55, hz - 0.3, hx + 0.3, CURB_H + 4.7, hz + 0.3, 0xffe9a0, 0xffe9a0, { emit: 1 });
+    const off = HALF_ROAD + 1.0;
+    const landSide = (i: number, j: number, horiz: boolean, o: number): boolean => (horiz ? isLand(i, o < 0 ? j - 1 : j) : isLand(o < 0 ? i - 1 : i, j));
+    const placeLamp = (x: number, z: number, tx: number, tz: number): void => {
+      PR.lampPost(m, x, z, tx, tz);
       this.addCircle(x, z, 0.3);
-      this.lamps.push({ x, z, gx: x + tx * 3.2, gz: z + tz * 3.2 });
+      this.lamps.push({ x, z, gx: x + tx * 3.4, gz: z + tz * 3.4 });
     };
     for (let k = 0; k < NODES; k++) {
-      for (let s = 0; s < NODES - 1; s++) {
-        const mid = s * P + P / 2;
-        const off = HALF_ROAD + 0.9;
-        addLamp(mid, k * P - off, 0, 1);
-        addLamp(mid, k * P + off, 0, -1);
-        addLamp(k * P - off, mid, 1, 0);
-        addLamp(k * P + off, mid, -1, 0);
-      }
-    }
-    // overhead utility wires strung along the road-side lamp poles (decor, high above traffic)
-    const wy = CURB_H + 4.95;
-    for (let k = 0; k < NODES; k++) {
-      for (let s = 0; s < NODES - 2; s++) {
-        const a = s * P + P / 2;
-        const b = (s + 1) * P + P / 2;
-        const o = HALF_ROAD + 0.9;
-        for (const w of [0, 0.35]) {
-          m.box(a, wy + w * 0.4, k * P - o + w - 0.03, b, wy + w * 0.4 + 0.06, k * P - o + w + 0.03, 0x2a2638, 0x2a2638);
-          m.box(k * P - o + w - 0.03, wy + w * 0.4, a, k * P - o + w + 0.03, wy + w * 0.4 + 0.06, b, 0x2a2638, 0x2a2638);
+      for (let s = 0; s < BLOCKS; s++) {
+        for (const o of [-1, 1]) {
+          // lamps alternate sides along the road (0.27 / 0.73 of the segment)
+          const t = s * P + P * (o < 0 ? 0.27 : 0.73);
+          if (edgeH(s, k) && landSide(s, k, true, o)) placeLamp(t, k * P + o * off, 0, -o);
+          if (edgeV(k, s) && landSide(k, s, false, o)) placeLamp(k * P + o * off, t, -o, 0);
+        }
+        // causeway lamps on both rails
+        if (edgeH(s, k) && isBridgeH(s, k)) {
+          placeLamp(s * P + P * 0.3, k * P - off + 0.4, 0, 1);
+          placeLamp(s * P + P * 0.7, k * P + off - 0.4, 0, -1);
         }
       }
     }
-    // traffic light poles at each intersection corner
+    // sidewalk dressing: hydrants, bins, benches, bus stops, meters, news boxes
+    const rng = this.rng;
+    for (let k = 0; k < NODES; k++) {
+      for (let s = 0; s < BLOCKS; s++) {
+        for (const o of [-1, 1]) {
+          for (const horiz of [true, false]) {
+            if (horiz ? !edgeH(s, k) : !edgeV(k, s)) continue;
+            if (!landSide(horiz ? s : k, horiz ? k : s, horiz, o)) continue;
+            const bi = horiz ? s : o < 0 ? k - 1 : k;
+            const bj = horiz ? (o < 0 ? k - 1 : k) : s;
+            const type = this.block(bi, bj);
+            const city = type === Blk.Buildings || type === Blk.Commercial || type === Blk.Gas;
+            const base = s * P;
+            const road = k * P + o * (HALF_ROAD + 0.9 + 1.4);
+            const at = (a: number, d = 0): [number, number] => (horiz ? [base + a, road + d * -o] : [road + d * -o, base + a]);
+            if (rng.chance(0.55)) {
+              const [x, z] = at(11 + rng.range(0, 6));
+              PR.hydrant(this.pm, x, z);
+              this.addCircle(x, z, 0.3);
+            }
+            if (rng.chance(city ? 0.7 : 0.35)) {
+              const [x, z] = at(26 + rng.range(-3, 3));
+              PR.bin(this.pm, x, z, rng.pick([0x3a8a5a, 0x3a6ac8, 0x8a8aa0]));
+              this.addCircle(x, z, 0.35);
+            }
+            if (city && rng.chance(0.5)) {
+              const [x, z] = at(18);
+              PR.busStop(this.pm, x, z, horiz);
+              this.addBox(x - (horiz ? 2.4 : 1), z - (horiz ? 1 : 2.4), x + (horiz ? 2.4 : 1), z + (horiz ? 1 : 2.4), CURB_H + 2.6);
+            } else if (rng.chance(0.4)) {
+              const [x, z] = at(21);
+              PR.parkBench(this.pm, x, z, horiz);
+              this.addBox(x - (horiz ? 1 : 0.4), z - (horiz ? 0.4 : 1), x + (horiz ? 1 : 0.4), z + (horiz ? 0.4 : 1), CURB_H + 0.9);
+            }
+            if (type === Blk.Commercial || type === Blk.Buildings) {
+              for (let q = 0; q < 3; q++) {
+                const [x, z] = at(31 + q * 3.2);
+                PR.meter(this.pm, x, z);
+              }
+              if (rng.chance(0.5)) {
+                const [x, z] = at(9);
+                PR.newsBox(this.pm, x, z, rng.pick([0xd8453a, 0x3a7ad8, 0xe0b030]));
+              }
+            }
+          }
+        }
+      }
+    }
+    // utility poles + wires through the low-rise districts
+    const poleBlocks = new Set<number>([Blk.Houses, Blk.Trailer, Blk.Farm, Blk.Swamp, Blk.Key]);
+    const wy = CURB_H + 6.9;
+    for (let k = 0; k < NODES; k++) {
+      for (let s = 0; s < BLOCKS; s++) {
+        if (edgeH(s, k) && (poleBlocks.has(this.blockAt(s, k)) || poleBlocks.has(this.blockAt(s, k - 1)))) {
+          const z = k * P + (isLand(s, k) ? 1 : -1) * (HALF_ROAD + 0.7);
+          PR.powerPole(this.pm, s * P + P / 2, z, false);
+          this.addCircle(s * P + P / 2, z, 0.25);
+          if (edgeH(s + 1, k) && (poleBlocks.has(this.blockAt(s + 1, k)) || poleBlocks.has(this.blockAt(s + 1, k - 1)))) {
+            const z2 = k * P + (isLand(s + 1, k) ? 1 : -1) * (HALF_ROAD + 0.7);
+            for (const w of [-0.9, 0, 0.9]) PR.wire(this.pm, s * P + P / 2, wy, z + w * 0, (s + 1) * P + P / 2, wy, z2 + w * 0);
+          }
+        }
+      }
+    }
+    // traffic signal masts at every proper junction
     for (let i = 0; i < NODES; i++) {
       for (let j = 0; j < NODES; j++) {
+        if (nodeDeg(i, j) < 3) continue;
         for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-          // only on corners that touch a block
           const bi = sx < 0 ? i - 1 : i;
           const bj = sz < 0 ? j - 1 : j;
-          if (bi < 0 || bj < 0 || bi >= BLOCKS || bj >= BLOCKS) continue;
+          if (!isLand(bi, bj)) continue;
           const x = i * P + sx * 6.8;
           const z = j * P + sz * 6.8;
-          m.box(x - 0.13, CURB_H, z - 0.13, x + 0.13, CURB_H + 4.2, z + 0.13, pole, pole);
-          this.addCircle(x, z, 0.3);
           // SW(-,+) & NE(+,-) serve E-W traffic, NW & SE serve N-S
           const axis = sx * sz < 0 ? 0 : 1;
-          this.tlights.push({ x, z, i, j, axis });
+          const hx = axis === 0 ? x : x - sx * 4.1;
+          const hz = axis === 0 ? z - sz * 4.1 : z;
+          PR.signalMast(this.pm, x, z, hx, hz, axis);
+          this.addCircle(x, z, 0.3);
+          this.tlights.push({ x, z, i, j, axis, hx, hz });
         }
       }
     }
   }
 
-  private perimeter(m: MeshBuilder, rng: Rng): void {
-    const a = -WALL_PAD;
-    const b = WORLD + WALL_PAD;
-    const t = 1.6;
-    const h = 3.2;
-    const vh = 1.0; // visible sea wall is low; the collider stays tall
-    m.box(a - t, 0, a - t, b + t, vh, a, 0xf2e8c8, 0xc9b890);
-    m.box(a - t, 0, b, b + t, vh, b + t, 0xf2e8c8, 0xc9b890);
-    m.box(a - t, 0, a, a, vh, b, 0xf2e8c8, 0xc9b890);
-    m.box(b, 0, a, b + t, vh, b, 0xf2e8c8, 0xc9b890);
-    this.piers(m);
-    this.addBox(a - t, a - t, b + t, a, h + 3);
-    this.addBox(a - t, b, b + t, b + t, h + 3);
-    this.addBox(a - t, a, a, b, h + 3);
-    this.addBox(b, a, b + t, b, h + 3);
-    for (let s = -4; s <= WORLD + 4; s += 13) {
-      const j = rng.range(-2, 2);
-      for (const [x, z] of [[s, -12 + j], [s, WORLD + 12 + j], [-12 + j, s], [WORLD + 12 + j, s]] as const) {
-        this.trees.push({ x, z, f: this.treeKind(rng, true) });
-        this.casters.push({ x, z, w: 2.4, d: 2.4, h: 7 });
-      }
-    }
+  blockAt(bi: number, bj: number): Blk {
+    return isLand(bi, bj) ? this.blockType[bj * BLOCKS + bi] : Blk.Sea;
+  }
+
+  /** invisible walls just outside the outermost roads (the ocean beyond is not drivable) */
+  private perimeter(): void {
+    const a = -HALF_ROAD;
+    const b = WORLD + HALF_ROAD;
+    const n = 80;
+    this.addBox(a - n, a - n, b + n, a, 60);
+    this.addBox(a - n, b, b + n, b + n, 60);
+    this.addBox(a - n, a, a, b, 60);
+    this.addBox(b, a, b + n, b, 60);
   }
 
   /** tree sprite frame: palms dominate on the beach, flame trees add red accents */
@@ -765,30 +888,6 @@ export class City {
     const r = rng.next();
     if (beach) return r < 0.8 ? 2 + (r < 0.4 ? 0 : 1) : 4;
     return r < 0.34 ? 2 + (r < 0.17 ? 0 : 1) : r < 0.82 ? (r < 0.58 ? 0 : 1) : 4;
-  }
-
-  /** wooden piers poking out into the sea with a few boats (decor beyond the sea wall) */
-  private piers(m: MeshBuilder): void {
-    const b = WORLD + WALL_PAD;
-    const spots: [number, number][] = [[WORLD * 0.28, 1], [WORLD * 0.7, 1], [WORLD * 0.45, -1]];
-    for (const [pos, side] of spots) {
-      const z0 = side > 0 ? b + 1.6 : -WALL_PAD - 1.6;
-      const dz = side;
-      const len = 26;
-      const zEnd = z0 + dz * len;
-      m.box(pos - 1.4, 0.2, Math.min(z0, zEnd), pos + 1.4, 0.5, Math.max(z0, zEnd), C.wood, 0xb98650);
-      for (let k = 2; k < len; k += 5) {
-        const pz = z0 + dz * k;
-        m.box(pos - 1.5, -0.4, pz - 0.15, pos - 1.3, 1.0, pz + 0.15, 0x5a3c22, 0x5a3c22);
-        m.box(pos + 1.3, -0.4, pz - 0.15, pos + 1.5, 1.0, pz + 0.15, 0x5a3c22, 0x5a3c22);
-      }
-      // boat moored alongside
-      const bz = z0 + dz * (len * 0.6);
-      const bc: Hex = side > 0 ? 0xf0f0f4 : 0xd8453a;
-      m.box(pos + 2.2, 0.05, bz - 2.8, pos + 4.6, 0.7, bz + 2.8, bc, 0xb8b8c8);
-      m.box(pos + 2.6, 0.7, bz - 0.8, pos + 4.2, 1.5, bz + 1.4, 0x2a6aa8, 0x2a6aa8);
-      m.box(pos + 2.5, 1.5, bz - 1.0, pos + 4.3, 1.62, bz + 1.6, 0xf0f0f4, 0xf0f0f4);
-    }
   }
 
   // ------------------------------------------------ sidewalk graph & spots
@@ -809,7 +908,7 @@ export class City {
           this.pedZ[n] = j * P + sgn[q][1] * CORNER;
           const bi = sgn[q][0] < 0 ? i - 1 : i;
           const bj = sgn[q][1] < 0 ? j - 1 : j;
-          this.pedOk[n] = bi >= 0 && bj >= 0 && bi < BLOCKS && bj < BLOCKS ? 1 : 0;
+          this.pedOk[n] = isLand(bi, bj) && this.block(bi, bj) !== Blk.Swamp ? 1 : 0;
         }
       }
     }
@@ -819,6 +918,7 @@ export class City {
     };
     for (let bj = 0; bj < BLOCKS; bj++) {
       for (let bi = 0; bi < BLOCKS; bi++) {
+        if (!this.pedOk[id(bi, bj, 2)]) continue;
         const tl = id(bi, bj, 2);
         const tr = id(bi + 1, bj, 3);
         const br = id(bi + 1, bj + 1, 0);
@@ -829,7 +929,7 @@ export class City {
         link(bl, tl, 0);
       }
     }
-    const has = (bi: number, bj: number): boolean => bi >= 0 && bj >= 0 && bi < BLOCKS && bj < BLOCKS;
+    const has = (bi: number, bj: number): boolean => isLand(bi, bj) && this.block(bi, bj) !== Blk.Swamp;
     for (let i = 0; i < NODES; i++) {
       for (let j = 0; j < NODES; j++) {
         if (has(i - 1, j - 1) && has(i, j - 1)) link(id(i, j, 0), id(i, j, 1), 2);
@@ -866,15 +966,14 @@ export class City {
 
   private makeSpots(rng: Rng): void {
     for (let k = 0; k < NODES; k++) {
-      for (let s = 0; s < NODES - 1; s++) {
+      for (let sg = 0; sg < BLOCKS; sg++) {
         for (const dir of [1, -1]) {
           for (const sp of [15, 31]) {
             if (!rng.chance(0.14)) continue;
-            const along = dir > 0 ? s * P + sp : (s + 1) * P - sp;
-            // horizontal road (along x)
-            this.parkSpots.push({ x: along, z: k * P + dir * PARK_OFF, yaw: dir > 0 ? Math.PI / 2 : -Math.PI / 2 });
-            // vertical road (along z)
-            this.parkSpots.push({ x: k * P - dir * PARK_OFF, z: along, yaw: dir > 0 ? 0 : Math.PI });
+            const along = dir > 0 ? sg * P + sp : (sg + 1) * P - sp;
+            // dir>0 parks on the +z/+x side of the road, which must border land
+            if (edgeH(sg, k) && isLand(sg, dir > 0 ? k : k - 1)) this.parkSpots.push({ x: along, z: k * P + dir * PARK_OFF, yaw: dir > 0 ? Math.PI / 2 : -Math.PI / 2 });
+            if (edgeV(k, sg) && isLand(dir > 0 ? k - 1 : k, sg)) this.parkSpots.push({ x: k * P - dir * PARK_OFF, z: along, yaw: dir > 0 ? 0 : Math.PI });
           }
         }
       }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LANE_OFF, NODES, P } from '../config';
+import { linked } from '../world/layout';
 import { Drv, Vehicle } from '../entities/vehicle';
 import { VT, VTYPES, buildVehicleGeometry, buildWheelGeometry } from '../entities/vehicleModels';
 import { PK } from '../render/effects';
@@ -137,23 +138,29 @@ export class VehicleManager {
   }
 
   private randomEdge(out: { fi: number; fj: number; ti: number; tj: number }): void {
-    const horizontal = Math.random() < 0.5;
-    const k = Math.floor(Math.random() * NODES);
-    const s = Math.floor(Math.random() * (NODES - 1));
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    const a = dir > 0 ? s : s + 1;
-    const b = dir > 0 ? s + 1 : s;
-    if (horizontal) {
-      out.fi = a;
-      out.fj = k;
-      out.ti = b;
-      out.tj = k;
-    } else {
-      out.fi = k;
-      out.fj = a;
-      out.ti = k;
-      out.tj = b;
+    for (let tries = 0; tries < 40; tries++) {
+      const horizontal = Math.random() < 0.5;
+      const k = Math.floor(Math.random() * NODES);
+      const s = Math.floor(Math.random() * (NODES - 1));
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      const a = dir > 0 ? s : s + 1;
+      const b = dir > 0 ? s + 1 : s;
+      const fi = horizontal ? a : k;
+      const fj = horizontal ? k : a;
+      const ti = horizontal ? b : k;
+      const tj = horizontal ? k : b;
+      if (!linked(fi, fj, ti, tj)) continue;
+      out.fi = fi;
+      out.fj = fj;
+      out.ti = ti;
+      out.tj = tj;
+      return;
     }
+    // fall back to a known road: the first edge of the central avenue
+    out.fi = 5;
+    out.fj = 6;
+    out.ti = 6;
+    out.tj = 6;
   }
 
   private edge = { fi: 0, fj: 0, ti: 0, tj: 0 };
@@ -585,7 +592,7 @@ export class VehicleManager {
           ni = v.ti;
           nj = v.tj + Math.sign(dj);
         }
-        if (ni === v.fi && nj === v.fj) continue;
+        if ((ni === v.fi && nj === v.fj) || !linked(v.ti, v.tj, ni, nj)) continue;
         if (bi < 0 || (ni - v.ti === sdx && nj - v.tj === sdz)) {
           bi = ni;
           bj = nj;
@@ -598,7 +605,7 @@ export class VehicleManager {
       for (let k = 0; k < 4; k++) {
         const ni = v.ti + DIX[k];
         const nj = v.tj + DIZ[k];
-        if (ni < 0 || nj < 0 || ni >= NODES || nj >= NODES || (ni === v.fi && nj === v.fj)) continue;
+        if (ni < 0 || nj < 0 || ni >= NODES || nj >= NODES || (ni === v.fi && nj === v.fj) || !linked(v.ti, v.tj, ni, nj)) continue;
         total += DIX[k] === sdx && DIZ[k] === sdz ? 5 : 2;
       }
       if (total === 0) {
@@ -609,7 +616,7 @@ export class VehicleManager {
         for (let k = 0; k < 4; k++) {
           const ni = v.ti + DIX[k];
           const nj = v.tj + DIZ[k];
-          if (ni < 0 || nj < 0 || ni >= NODES || nj >= NODES || (ni === v.fi && nj === v.fj)) continue;
+          if (ni < 0 || nj < 0 || ni >= NODES || nj >= NODES || (ni === v.fi && nj === v.fj) || !linked(v.ti, v.tj, ni, nj)) continue;
           r -= DIX[k] === sdx && DIZ[k] === sdz ? 5 : 2;
           bi = ni;
           bj = nj;
@@ -634,7 +641,7 @@ export class VehicleManager {
     for (let k = 0; k < 4; k++) {
       const i = ci + DIX[k];
       const j = cj + DIZ[k];
-      if (i < 0 || j < 0 || i >= NODES || j >= NODES) continue;
+      if (!linked(ci, cj, i, j)) continue;
       let score = -(DIX[k] * sy + DIZ[k] * cy) * 20;
       if (useDest) score += Math.abs(i - destI) + Math.abs(j - destJ);
       if (score < best) {
@@ -929,7 +936,11 @@ export class VehicleManager {
           g.lightBudget--;
           const sy = Math.sin(v.yaw);
           const cy = Math.cos(v.yaw);
-          g.glow.add(v.x + sy * 5.6, v.y + 0.35, v.z + cy * 5.8, 4.2, 10, v.yaw, 0.8, 0.76, 0.5);
+          // two narrow cones starting at the headlamps (apex at the bumper), not a yellow disc
+          const hl = T.len * 0.5 - 0.1;
+          for (const sd of [-0.62, 0.62]) {
+            g.glow.add(v.x + sy * (hl + 4.6) + cy * sd, v.y + 0.3, v.z + cy * (hl + 4.6) - sy * sd, 2.6, 9.2, v.yaw, 0.62, 0.6, 0.46, 1);
+          }
         }
       }
     }

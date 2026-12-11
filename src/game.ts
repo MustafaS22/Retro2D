@@ -74,7 +74,7 @@ export class Game {
   readonly atlas: SpriteAtlas;
   readonly sprites: SpriteBatch;
   readonly shadows = new ShadowBatch(620);
-  readonly glow = new GlowBatch(760);
+  readonly glow = new GlowBatch(1500);
   readonly skids = new DecalBatch(900);
   readonly beams = new BeamBatch(12);
   readonly particles = new Particles(480);
