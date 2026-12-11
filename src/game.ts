@@ -17,6 +17,7 @@ import { Minimap } from './ui/minimap';
 import { clamp, rand } from './util/math';
 import { City, Probe } from './world/city';
 import { WeaponWheel } from './ui/wheel';
+import { GameAudio } from './core/audio';
 
 interface Weapon {
   name: string;
@@ -64,6 +65,9 @@ export class Game {
   readonly renderer: PixelRenderer;
   readonly city = new City();
   readonly input = new Input();
+  readonly audio = new GameAudio();
+  /** set by the vehicle system each frame the player's car is skidding (0..1) */
+  skid = 0;
   readonly player = new Player();
   readonly dayNight = new DayNight();
   readonly atlas: SpriteAtlas;
@@ -198,9 +202,11 @@ export class Game {
   }
   addCash(n: number): void {
     this.cash = Math.max(0, this.cash + n);
+    if (n > 0) this.audio.cash();
   }
   shake(m: number): void {
     this.shakeMag = Math.max(this.shakeMag, m);
+    if (m >= 0.3) this.audio.thud(Math.min(1, m));
   }
   onVehicleLanded(v: Vehicle): void {
     this.missions.onLanded(v);
@@ -240,6 +246,11 @@ export class Game {
 
   update(dtReal: number): void {
     this.wheel.update();
+    {
+      const pv = this.playerVeh && !this.player.onFoot ? this.playerVeh : null;
+      this.audio.update(!!pv && !this.player.dead, pv ? pv.vF : 0, pv ? Math.max(0, pv.throttle ?? 0) : 0, this.skid, this.police.stars, this.time);
+      this.skid = 0;
+    }
     let dt = this.wheel.open ? dtReal * 0.18 : dtReal;
     if (this.hitStopT > 0) {
       this.hitStopT -= dt;
@@ -492,6 +503,7 @@ export class Game {
     const pl = this.player;
     if (pl.dead) return;
     const dmg = pl.onFoot ? d : d * 0.45;
+    this.audio.hurt();
     pl.hp -= dmg;
     pl.hitT = 0.3;
     pl.regenT = 0;
@@ -596,6 +608,7 @@ export class Game {
     const mz = oz + bz * (pl.onFoot ? 0.9 : 2.4);
     this.bullets.fire(0, mx, this.py + (pl.onFoot ? 1.1 : 1.3), mz, bx, bz, w.speed, w.dmg, pl.weapon === 3);
     this.muzzleFlash(mx, this.py + (pl.onFoot ? 1.2 : 1.35), mz, bx, bz);
+    this.audio.shot(pl.weapon);
     this.shake(pl.weapon === 3 ? 0.4 : pl.weapon === 2 ? 0.05 : 0.09);
     this.peds.scare(ox, oz, 16);
     if (this.police.stars === 0) this.police.crime(0.0, ox, oz);
@@ -603,6 +616,7 @@ export class Game {
   }
 
   explosion(x: number, z: number, r: number, byPlayer: boolean): void {
+    this.audio.explosion();
     const ps = this.particles;
     const y = this.city.groundY(x, z) + 0.8;
     for (let i = 0; i < 26; i++) {

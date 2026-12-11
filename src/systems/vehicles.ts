@@ -313,6 +313,7 @@ export class VehicleManager {
     const sp = Math.abs(v.vF);
     const sliding = v.grounded && sp > 3.5 && (v.slip > 2.6 || (v.handbrake && sp > 5) || (v.brake > 0.7 && v.vF > 10));
     if (sliding) {
+      if (v === g.playerVeh) g.skid = Math.min(1, 0.4 + v.slip * 0.12);
       const mx = v.x - sy * T.wheelZ;
       const mz = v.z - cy * T.wheelZ;
       const moved = (mx - v.skidX) ** 2 + (mz - v.skidZ) ** 2;

@@ -447,6 +447,15 @@ export class City {
     if (type === Blk.Buildings) {
       m.flat(lx0, lz0, lx1, lz1, yy, C.lot);
       this.genBuildings(m, rng, bi, bj, lx0, lz0, lx1, lz1);
+      // street trees in the sidewalk strip, clear of the corners
+      for (let t = x0 + 10; t < x1 - 8; t += 8.5) {
+        for (const zz of [z0 + 1.4, z1 - 1.4]) {
+          if (!rng.chance(0.6)) continue;
+          this.trees.push({ x: t, z: zz, f: rng.chance(0.65) ? 2 + rng.int(2) : rng.int(2) });
+          this.addCircle(t, zz, 0.5);
+          this.casters.push({ x: t, z: zz, w: 2, d: 2, h: 7 });
+        }
+      }
     } else if (type === Blk.Park) {
       m.flat(lx0, lz0, lx1, lz1, yy, C.grass);
       m.flat(cx - 1.5, lz0, cx + 1.5, lz1, yy + 0.01, C.path);

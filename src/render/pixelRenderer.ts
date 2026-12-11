@@ -53,7 +53,7 @@ export class PixelRenderer {
         uScale: { value: 3 },
         uEdge: { value: 0.002 },
         uEdgeSoft: { value: 0.001 },
-        uLevels: { value: 14 },
+        uLevels: { value: 22 },
       },
     });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.blitMat);

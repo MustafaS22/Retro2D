@@ -266,7 +266,12 @@ void main(){
   float soft = step(uEdgeSoft, dd) * (1.0 - edge);
   c = mix(c, c * vec3(0.30, 0.22, 0.50), edge * 0.94);
   c = mix(c, c * vec3(0.55, 0.45, 0.72), soft * 0.85);
-  c += (bayer4(px) - 0.5) / uLevels * 0.85;
+  // gentle grade: slightly richer colour, soft vignette; much lighter dither so flat areas stay clean
+  float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(lum), c, 1.14);
+  vec2 q = (gl_FragCoord.xy / (uRes * uScale)) - 0.5;
+  c *= 1.0 - 0.22 * dot(q, q) * 1.6;
+  c += (bayer4(px) - 0.5) / uLevels * 0.4;
   c = floor(c * uLevels + 0.5) / uLevels;
   gl_FragColor = vec4(c, 1.0);
 }`;

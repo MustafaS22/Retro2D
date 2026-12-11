@@ -116,4 +116,6 @@ Inspired by the *I Remade GTA 6 as a Retro Game* devlog: the town is an island r
 - **Daylight:** pinker/purpler golden hour, purple shadows, lit windows and lamps at night.
 - **Weapon wheel:** hold Q/Tab (or hold the SWAP button and drag) to open the radial wheel, release to pick; a quick tap still cycles; keys 1-4 select directly. Time slows while it is open.
 - **Water:** ocean, marina basins and the park pond use an animated stepped-wave shader with sun glitter that strengthens at sunset.
+- **Audio:** fully procedural WebAudio (engine, tyre screech, gunshots, explosions, impacts, siren, cash blip, sea wash); starts on first input, M mutes.
+- **Polish:** cleaner post-process (lighter dither, finer colour steps, slight grade + vignette), street trees on downtown sidewalks.
 - Not replicated: curved roads (the traffic/collision engine is grid-based) and the video's own art assets.

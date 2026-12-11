@@ -28,7 +28,7 @@ export class Hud {
       this.stars.appendChild(b);
     }
     if (!document.body.classList.contains('touch')) {
-      this.hint.textContent = 'WASD move/drive · E enter/exit · SPACE handbrake · J/click fire · Q weapon · Z/wheel zoom';
+      this.hint.textContent = 'WASD move/drive · E enter/exit · SPACE handbrake · J/click fire · Q weapon · Z/wheel zoom · M mute';
     }
   }
 
