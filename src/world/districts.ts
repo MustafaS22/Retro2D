@@ -16,6 +16,8 @@ export interface DCtx {
   building(x0: number, z0: number, x1: number, z1: number, h: number): void;
   park(x: number, z: number, yaw: number): void;
   lot(x: number, z: number, yaw: number): void;
+  /** register the spot where a contact NPC stands in front of a themed building */
+  door(tag: string, x: number, z: number, faceZ: number): void;
 }
 
 export interface Rect {
@@ -440,6 +442,7 @@ export function genMarina(c: DCtx, r: Rect): void {
   const hz = r.z1 - 5.4;
   m.box(hx, Y, hz, hx + 4.4, Y + 2.8, hz + 3.2, 0xf0c8c0, 0xf0c8c0, { win: true, seed: 3, vBase: Y, noTop: true });
   m.gable(hx, hz, hx + 4.4, hz + 3.2, Y + 2.8, 1.5, true, 0x2f7a5a, 0xe8b8b0, 0.4);
+  c.door('marina', hx + 2.2, hz + 3.2 + 1.3, 1);
   c.building(hx, hz, hx + 4.4, hz + 3.2, 4.3);
   c.collide(hx, hz, hx + 4.4, hz + 3.2, Y + 4.3);
   c.caster(hx + 2.2, hz + 1.6, 4.4, 3.2, 3.6);
@@ -676,4 +679,67 @@ export function genKey(c: DCtx, r: Rect): void {
     if (spots.some(([x, z]) => tx > x - 2 && tx < x + 10 && tz > z - 3 && tz < z + 8.5)) continue;
     c.tree(tx, tz, 1);
   }
+}
+
+// ------------------------------------------------------------- contact shops
+export interface ShopSpec {
+  tag: string;
+  kind: 'pizza' | 'diner' | 'garage' | 'realty' | 'taxi' | 'lot';
+  wall: Hex;
+  awn: Hex;
+  roof: Hex;
+  glow: Hex;
+}
+
+/** a themed storefront at one end of a block: returns the rect left over for the rest of the district */
+export function shopFront(c: DCtx, r: Rect, spec: ShopSpec, north: boolean): Rect {
+  const { m, rng } = c;
+  const w = 15;
+  const d = 9;
+  const x0 = r.x0 + 4 + rng.range(0, Math.max(1, r.x1 - r.x0 - w - 8));
+  const x1 = x0 + w;
+  const z0 = north ? r.z0 + 2.4 : r.z1 - 2.4 - d;
+  const z1 = z0 + d;
+  const f = north ? z0 : z1; // street-facing wall
+  const sgn = north ? -1 : 1;
+  m.flat(r.x0, north ? r.z0 : r.z1 - 11.4, r.x1, north ? r.z0 + 11.4 : r.z1, YY, K.walk);
+  const h = spec.kind === 'garage' ? 4.6 : 5.2;
+  m.box(x0, Y, z0, x1, Y + h, z1, spec.wall, shade(spec.wall, 0.85), { win: spec.kind !== 'garage', seed: rng.int(40), vBase: Y, noTop: spec.kind !== 'garage' });
+  if (spec.kind !== 'garage') m.gable(x0, z0, x1, z1, Y + h, 1.8, true, spec.roof, shade(spec.wall, 0.9), 0.55);
+  const dx = x0 + w * 0.5;
+  // storefront glass band + door + awning
+  const gz0 = north ? f - 0.1 : f;
+  const gz1 = north ? f : f + 0.1;
+  m.box(x0 + 1.2, Y + 0.5, gz0, x1 - 1.2, Y + 2.7, gz1, 0x7ad8f0, 0x4aa8c8);
+  m.box(dx - 0.9, Y + 0.1, gz0 - (north ? 0.04 : 0), dx + 0.9, Y + 2.5, gz1 + (north ? 0 : 0.04), 0x3a3a4e, 0x3a3a4e);
+  const az0 = north ? f - 2.0 : f;
+  m.box(x0 + 0.6, Y + 3.0, az0, x1 - 0.6, Y + 3.25, az0 + 2.0, spec.awn, shade(spec.awn, 0.75));
+  for (let sx = x0 + 1.4; sx < x1 - 1; sx += 2.4) m.box(sx, Y + 3.0, az0, sx + 1.2, Y + 3.26, az0 + 2.0, 0xf6f4ee, 0xd6d4ce);
+  // kind-specific landmark so each place reads from the air
+  const cx = (x0 + x1) / 2;
+  const cz = (z0 + z1) / 2;
+  if (spec.kind === 'pizza') {
+    for (let i = 0; i < 4; i++) m.box(cx - 2.2 + i * 0.5, Y + h + 1.6 + i * 0.55, cz - 1, cx + 2.2 - i * 0.5, Y + h + 2.15 + i * 0.55, cz + 1, i === 3 ? 0xd8453a : 0xf2c030, 0xc89820, { emit: 1 });
+  } else if (spec.kind === 'diner') {
+    m.box(x1 - 2, Y, f - sgn * 0.8 - 0.15, x1 - 1.7, Y + 7.5, f - sgn * 0.8 + 0.15, K.pole, K.pole);
+    m.box(x1 - 3.6, Y + 6.2, f - sgn * 0.8 - 0.2, x1 - 0.1, Y + 7.6, f - sgn * 0.8 + 0.2, 0xe0303a, 0xe0303a, { emit: 1 });
+  } else if (spec.kind === 'garage') {
+    m.box(x0 + 1.5, Y, gz0 - (north ? 0.05 : 0), x0 + 6.5, Y + 3.2, gz1 + (north ? 0 : 0.05), 0x55536a, 0x3a384c);
+    m.box(x1 - 6.5, Y, gz0 - (north ? 0.05 : 0), x1 - 1.5, Y + 3.2, gz1 + (north ? 0 : 0.05), 0x55536a, 0x3a384c);
+    m.box(x0, Y + h, z0, x1, Y + h + 0.6, z1, 0x3a384c, 0x2a2838);
+  } else if (spec.kind === 'realty') {
+    m.box(x0 + 1, Y + h, z0 + 1, x0 + 1.25, Y + h + 6, z0 + 1.25, 0xe8e8f0, 0xe8e8f0);
+    m.box(x0 + 1.25, Y + h + 4, z0 + 1, x0 + 3.4, Y + h + 5.6, z0 + 1.1, 0x3a7ad8, 0x3a7ad8, { emit: 1 });
+  } else if (spec.kind === 'taxi') {
+    for (let i = 0; i < 10; i++) m.box(x0 + 0.5 + i * 1.4, Y + h - 0.5, f - sgn * 0.02 - 0.06, x0 + 1.2 + i * 1.4, Y + h - 0.1, f - sgn * 0.02 + 0.06, i % 2 ? 0x1a1a22 : 0xffd23a, 0xffd23a);
+    m.box(cx - 2, Y + h + 1.6, cz - 0.5, cx + 2, Y + h + 2.6, cz + 0.5, 0xffd23a, 0xe0b020, { emit: 1 });
+  }
+  // glowing sign band over the awning (tinted per contact)
+  m.box(x0 + 0.6, Y + 3.5, f - sgn * 0.05 - 0.1, x1 - 0.6, Y + 4.4, f - sgn * 0.05 + 0.1, spec.glow, shade(spec.glow, 0.8), { emit: 1 });
+  c.building(x0, z0, x1, z1, h + 2);
+  c.collide(x0, z0, x1, z1, Y + h + 2);
+  c.caster(cx, cz, w, d, h);
+  c.door(spec.tag, dx, f + sgn * 1.2, sgn);
+  // keep clear of the door; return the remaining rect
+  return north ? { x0: r.x0, z0: r.z0 + d + 4.8, x1: r.x1, z1: r.z1 } : { x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 - d - 4.8 };
 }

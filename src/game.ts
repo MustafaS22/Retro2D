@@ -9,6 +9,7 @@ import { SpriteAtlas, SpriteBatch, createSpriteMaterial } from './render/sprites
 import { Bullets } from './systems/bullets';
 import { DayNight } from './systems/daynight';
 import { Missions } from './systems/missions';
+import { Nav } from './world/nav';
 import { PS, PedManager, pushHuman } from './systems/peds';
 import { PoliceManager } from './systems/police';
 import { VehicleManager } from './systems/vehicles';
@@ -87,6 +88,8 @@ export class Game {
   readonly police: PoliceManager;
   readonly bullets: Bullets;
   readonly missions: Missions;
+  readonly nav = new Nav();
+  private navT = 0;
 
   time = 0;
   cash = 0;
@@ -150,7 +153,7 @@ export class Game {
     this.tlights = new TrafficLights(this.city);
     scene.add(this.tlights.mesh);
 
-    for (const l of this.city.lamps) this.glow.addStatic(l.gx, 0.1, l.gz, 13, 13, 0.85, 0.66, 0.3);
+    for (const l of this.city.lamps) this.glow.addStatic(l.gx, 0.1, l.gz, 10.5, 10.5, 0.8, 0.66, 0.36);
     for (const c of this.city.casters) this.casterY.push(this.city.groundY(c.x, c.z) + 0.03);
 
     this.px = this.city.spawn.x;
@@ -254,7 +257,7 @@ export class Game {
       this.audio.update(!!pv && !this.player.dead, pv ? pv.vF : 0, pv ? Math.max(0, pv.throttle ?? 0) : 0, this.skid, this.police.stars, this.time);
       this.skid = 0;
     }
-    let dt = this.bigmap.open ? 0 : this.wheel.open ? dtReal * 0.18 : dtReal;
+    let dt = this.bigmap.open || this.missions.talk ? 0 : this.wheel.open ? dtReal * 0.18 : dtReal;
     if (this.hitStopT > 0) {
       this.hitStopT -= dt;
       dt *= 0.08;
@@ -299,6 +302,18 @@ export class Game {
     this.bullets.update(dt);
     this.particles.update(dt);
     this.missions.update(dt);
+    {
+      const ms = this.missions;
+      const c = ms.near >= 0 ? ms.contacts[ms.near] : null;
+      this.hud.setPrompt(ms.talk || !c ? null : document.body.classList.contains('touch') ? `ENTER: talk to ${c.name}` : `E  Talk to ${c.name}`);
+      this.navT -= dtReal;
+      if (this.navT <= 0) {
+        this.navT = 0.25;
+        const dest = ms.waypoint ?? ms.objective;
+        if (dest && !this.player.dead) this.nav.update(this.px, this.pz, dest.x, dest.z);
+        else this.nav.clear();
+      }
+    }
     if (pl.hitT > 0) pl.hitT -= dt;
     if (!pl.dead) {
       pl.regenT += dt;
@@ -323,7 +338,10 @@ export class Game {
       this.toast(WEAPONS[w].name);
     }
     if (inp.takeEnter()) {
-      if (pl.onFoot) this.tryEnter();
+      if (this.missions.talk) this.missions.advanceTalk();
+      else if (pl.onFoot && this.missions.near >= 0 && this.missions.startTalk()) {
+        /* conversation opened */
+      } else if (pl.onFoot) this.tryEnter();
       else this.exitVehicle();
     }
 

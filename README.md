@@ -125,3 +125,12 @@ Inspired by the *I Remade GTA 6 as a Retro Game* devlog: the town is an island r
 23 missions across seven contacts (Brian, Dot, Mike, Jimmy, Vince, Rosa, Dispatch). Walk into a coloured beam at a contact's corner to start; the next unlocked mission of each contact shows on the minimap. Missions chain through prerequisites (e.g. *Final Score* needs *Gas Station Job*, *Sink the Competition*, *Protection Racket* and *Beach Run*). Step types: get in a car, drive to a point (timed), wreck targets, raise/lose wanted stars, stunt-jump, and survive. Progress is saved in `localStorage`. Pay 'n' Spray stays a standing service.
 
 Click/tap the minimap or press **M** for the fullscreen map (game pauses): hub labels, objective blips, cops, mission log with locked/available/done status, and tap-to-set waypoint. **K** toggles mute.
+
+## Latest rework
+
+- **Island map** modelled on a Leonida-style coast: sea, shoals and sand rims, swamp, farmland, port, marina, beach strip and a chain of keys linked by bridges. Roads only exist where the island does.
+- **New props**: signal masts with lit lenses, lamps, power poles with wires, hydrants, benches, bus stops, meters. Props never dissolve; only large buildings cut away over the player.
+- **Varied houses**: five lot styles (bungalow, modern flat-roof, Spanish villa, deco two-storey, stilt cottage) plus themed shops.
+- **Lighting**: soft dithered lamp pools and twin headlight cones instead of flat discs.
+- **Missions**: walk up to a contact at their themed building, press E to talk, accept with E. The minimap and big map (M) draw the shortest road route to the objective or a point you pick.
+- **People**: new larger sprites with hair styles, shades, jackets, dresses, caps and uniformed police.

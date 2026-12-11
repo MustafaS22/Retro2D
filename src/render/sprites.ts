@@ -18,41 +18,73 @@ export const F_BACK = 2;
 export const F_SIDE = 4;
 export const F_DEAD = 6;
 
+type Top = 'tee' | 'tank' | 'jacket' | 'hoodie' | 'dress' | 'suit' | 'uniform';
+type Hair = 'short' | 'long' | 'bald' | 'cap' | 'bun' | 'afro' | 'mohawk';
+type Bottom = 'long' | 'shorts' | 'skirt';
+
 interface Pal {
   skin: string;
   hair: string;
+  hs: Hair;
+  top: Top;
   shirt: string;
+  /** under-layer / trim colour (jacket lining, tie, collar) */
+  trim: string;
   pants: string;
+  bottom: Bottom;
   shoes: string;
-  cap?: boolean;
+  acc?: 'sun' | 'beard' | 'hat' | 'glasses';
   badge?: boolean;
 }
 
+const SKIN = ['#f4d0b0', '#e8b48a', '#d9a07a', '#b8855a', '#8a5a3a', '#6a4028'];
+const HAIR = ['#161018', '#2a1a12', '#5a3a22', '#7a2e1c', '#c84a2a', '#d8b25a', '#e8e8ee', '#9a9aa8'];
+const SHIRT = ['#ff5aa8', '#2fd0c0', '#ffffff', '#ffd23a', '#6ae86a', '#a06ad8', '#e0303a', '#5ad0ff', '#ff8a5a', '#4caf6a', '#e0475b', '#8a5ad8'];
+const PANT = ['#2a4aa0', '#3b3b55', '#e0e0ea', '#f0e6c8', '#2a2a40', '#55402e', '#3a6ab8', '#2e6a8a', '#d8a850'];
+const SHOES = ['#1c1c28', '#f4f4f4', '#222222', '#e0475b', '#c8a060'];
+const TOPS: Top[] = ['tee', 'tee', 'tank', 'jacket', 'hoodie', 'dress', 'suit', 'tee'];
+const HAIRS: Hair[] = ['short', 'long', 'bald', 'cap', 'bun', 'afro', 'mohawk', 'short', 'long'];
+
+function genPal(seed: number): Pal {
+  let st = seed * 2654435761 + 12345;
+  const r = (n: number): number => {
+    st = (st * 1664525 + 1013904223) >>> 0;
+    return (st >>> 8) % n;
+  };
+  const top = TOPS[r(TOPS.length)];
+  const bottoms: Bottom[] = top === 'dress' ? ['skirt'] : ['long', 'shorts', 'long', 'skirt'];
+  const accs: (Pal['acc'] | undefined)[] = [undefined, undefined, 'sun', 'beard', 'glasses', 'hat'];
+  return {
+    skin: SKIN[r(SKIN.length)],
+    hair: HAIR[r(HAIR.length)],
+    hs: HAIRS[r(HAIRS.length)],
+    top,
+    shirt: SHIRT[r(SHIRT.length)],
+    trim: SHIRT[r(SHIRT.length)],
+    pants: PANT[r(PANT.length)],
+    bottom: bottoms[r(bottoms.length)],
+    shoes: SHOES[r(SHOES.length)],
+    acc: accs[r(accs.length)],
+  };
+}
+
 const PEDS: Pal[] = [
-  { skin: '#e8b48a', hair: '#3a2418', shirt: '#ff8a2a', pants: '#2a4aa0', shoes: '#1c1c28' }, // 0 player
-  { skin: '#f1c9a5', hair: '#6a3b1f', shirt: '#4caf6a', pants: '#3b3b55', shoes: '#222' },
-  { skin: '#b8855a', hair: '#161018', shirt: '#e0475b', pants: '#4a4f7a', shoes: '#222' },
-  { skin: '#8a5a3a', hair: '#0e0a10', shirt: '#f2d44a', pants: '#2e6a8a', shoes: '#333' },
-  { skin: '#f4d0b0', hair: '#d8b25a', shirt: '#8a5ad8', pants: '#e0e0ea', shoes: '#444' },
-  { skin: '#d9a07a', hair: '#7a2e1c', shirt: '#4ab4d8', pants: '#55402e', shoes: '#222' },
-  { skin: '#a46f48', hair: '#1a1018', shirt: '#e8e8f0', pants: '#6a3a5a', shoes: '#222' },
-  { skin: '#f0c4a0', hair: '#9a9aa8', shirt: '#7a8a3a', pants: '#3a3a3a', shoes: '#111' },
-  { skin: '#e2ae88', hair: '#2a1a12', shirt: '#d86a2a', pants: '#2a2a50', shoes: '#222' },
-  // beach-town crowd: bright shirts, shorts, blonde / red / white hair
-  { skin: '#f1c9a5', hair: '#e8c860', shirt: '#ff5aa8', pants: '#f0e6c8', shoes: '#e8e8f0' },
-  { skin: '#d9a07a', hair: '#1a1018', shirt: '#2fd0c0', pants: '#3a6ab8', shoes: '#f0f0f0' },
-  { skin: '#8a5a3a', hair: '#0e0a10', shirt: '#ffffff', pants: '#d8a850', shoes: '#333' },
-  { skin: '#f4d0b0', hair: '#c84a2a', shirt: '#ffd23a', pants: '#2fa86a', shoes: '#222' },
-  { skin: '#b8855a', hair: '#161018', shirt: '#6ae86a', pants: '#e8e8f0', shoes: '#e0475b' },
-  { skin: '#e8b48a', hair: '#e8e8ee', shirt: '#a06ad8', pants: '#8a7a6a', shoes: '#222' },
-  { skin: '#f0c4a0', hair: '#5a3a22', shirt: '#ff8a5a', pants: '#f4f0e0', shoes: '#c8a060' },
-  { skin: '#a46f48', hair: '#1a1018', shirt: '#e0303a', pants: '#2a2a40', shoes: '#f4f4f4' },
-  { skin: '#e2ae88', hair: '#e8c860', shirt: '#5ad0ff', pants: '#e8d8a0', shoes: '#f0f0f0' },
-  { skin: '#f4d0b0', hair: '#2a1a12', shirt: '#ff7ac8', pants: '#58c8e8', shoes: '#f0f0f0' },
+  // 0 player: orange tank jacket, jeans, shades, black hair, white sneakers
+  { skin: '#e8b48a', hair: '#1a1210', hs: 'short', top: 'jacket', shirt: '#ff8a2a', trim: '#f4f0e0', pants: '#2a4aa0', bottom: 'long', shoes: '#f4f4f4', acc: 'sun' },
+  { skin: '#f1c9a5', hair: '#6a3b1f', hs: 'short', top: 'tee', shirt: '#4caf6a', trim: '#4caf6a', pants: '#3b3b55', bottom: 'long', shoes: '#222222' },
+  // contacts 2..8: Brian, Dot, Mike, Jimmy, Vince, Rosa, Dispatch
+  { skin: '#e8b48a', hair: '#3a2418', hs: 'cap', top: 'tee', shirt: '#d8453a', trim: '#f4f0e0', pants: '#e8e8f0', bottom: 'long', shoes: '#222222', acc: 'beard' },
+  { skin: '#8a5a3a', hair: '#e8e8ee', hs: 'bun', top: 'dress', shirt: '#2fa8a0', trim: '#f4f0e0', pants: '#2fa8a0', bottom: 'skirt', shoes: '#f4f4f4', acc: 'glasses' },
+  { skin: '#d9a07a', hair: '#9a9aa8', hs: 'short', top: 'tee', shirt: '#f4f0e0', trim: '#3a7ad8', pants: '#3a5a8a', bottom: 'long', shoes: '#222222', acc: 'beard' },
+  { skin: '#b8855a', hair: '#161018', hs: 'mohawk', top: 'hoodie', shirt: '#6a50d0', trim: '#2a2a40', pants: '#2a2a40', bottom: 'long', shoes: '#f4f4f4' },
+  { skin: '#f4d0b0', hair: '#161018', hs: 'bald', top: 'suit', shirt: '#2a2a38', trim: '#d8453a', pants: '#2a2a38', bottom: 'long', shoes: '#111111', acc: 'sun' },
+  { skin: '#a46f48', hair: '#2a1a12', hs: 'long', top: 'dress', shirt: '#3aa86a', trim: '#f8e4e8', pants: '#3aa86a', bottom: 'skirt', shoes: '#e0475b' },
+  { skin: '#e2ae88', hair: '#2a1a12', hs: 'cap', top: 'tee', shirt: '#ffd23a', trim: '#1a1a22', pants: '#1a1a22', bottom: 'long', shoes: '#222222' },
 ];
+for (let i = PEDS.length; i < 26; i++) PEDS.push(genPal(i + 3));
 const COPS: Pal[] = [
-  { skin: '#e8b48a', hair: '#1c2a6a', shirt: '#2f46a8', pants: '#1c2450', shoes: '#0c0c12', cap: true, badge: true },
-  { skin: '#c89070', hair: '#1a1a22', shirt: '#33383f', pants: '#22252c', shoes: '#0c0c12', cap: true },
+  { skin: '#e8b48a', hair: '#1c2a6a', hs: 'cap', top: 'uniform', shirt: '#2f46a8', trim: '#ffd84a', pants: '#1c2450', bottom: 'long', shoes: '#0c0c12', badge: true },
+  { skin: '#c89070', hair: '#1a1a22', hs: 'cap', top: 'uniform', shirt: '#33383f', trim: '#c8ccd4', pants: '#22252c', bottom: 'long', shoes: '#0c0c12', acc: 'sun', badge: true },
 ];
 export const PED_VARIANTS = PEDS.length;
 export const COP_VARIANTS = COPS.length;
@@ -112,86 +144,197 @@ export class SpriteAtlas {
   }
 
   private addHuman(p: Pal): void {
-    const rect = (c: CanvasRenderingContext2D, ox: number, oy: number, x: number, y: number, w: number, h: number, col: string): void => {
-      c.fillStyle = col;
-      c.fillRect(ox + x, oy + y, w, h);
-    };
-    const dark = (hex: string): string => {
+    const dark = (hex: string, k = 0.72): string => {
       const n = parseInt(hex.slice(1), 16);
-      const r = ((n >> 16) & 255) * 0.72;
-      const g = ((n >> 8) & 255) * 0.72;
-      const b = (n & 255) * 0.78;
-      return `rgb(${r | 0},${g | 0},${b | 0})`;
+      return `rgb(${(((n >> 16) & 255) * k) | 0},${(((n >> 8) & 255) * k) | 0},${(((n & 255) * k) | 0) + 6})`;
     };
-    const o = 1;
-    // front / back, two walk frames each
-    for (let view = 0; view < 2; view++) {
-      for (let f = 0; f < 2; f++) {
-        this.cell(12, 20, (c, ox, oy) => {
-          const back = view === 1;
-          const lift = f === 0 ? 1 : 0;
-          const liftR = f === 0 ? 0 : 1;
-          // legs
-          rect(c, ox, oy, 3, o + 11, 3, 7 - lift, p.pants);
-          rect(c, ox, oy, 6, o + 11, 3, 7 - liftR, p.pants);
-          rect(c, ox, oy, 5, o + 14, 1, 4, dark(p.pants));
-          rect(c, ox, oy, 3, o + 18 - lift, 3, 1, p.shoes);
-          rect(c, ox, oy, 6, o + 18 - liftR, 3, 1, p.shoes);
-          // torso + arms
-          rect(c, ox, oy, 3, o + 5, 6, 6, p.shirt);
-          rect(c, ox, oy, 3, o + 10, 6, 1, dark(p.shirt));
-          rect(c, ox, oy, 2, o + 5 + lift, 1, 5, dark(p.shirt));
-          rect(c, ox, oy, 9, o + 5 + liftR, 1, 5, dark(p.shirt));
-          rect(c, ox, oy, 2, o + 10 + lift, 1, 1, p.skin);
-          rect(c, ox, oy, 9, o + 10 + liftR, 1, 1, p.skin);
-          if (p.badge && !back) rect(c, ox, oy, 7, o + 6, 1, 1, '#ffd84a');
-          // head
-          if (back) {
-            rect(c, ox, oy, 4, o, 4, 5, p.hair);
-          } else {
-            rect(c, ox, oy, 4, o + 2, 4, 3, p.skin);
-            rect(c, ox, oy, 4, o, 4, 2, p.hair);
-            rect(c, ox, oy, 5, o + 3, 1, 1, '#1a1020');
-            rect(c, ox, oy, 7, o + 3, 1, 1, '#1a1020');
-          }
-          if (p.cap) {
-            rect(c, ox, oy, 4, o, 4, 2, back ? p.hair : p.hair);
-            if (!back) rect(c, ox, oy, 3, o + 2, 6, 1, dark(p.hair));
-          }
-        });
-      }
-    }
-    // side (facing right), two frames
-    for (let f = 0; f < 2; f++) {
-      this.cell(12, 20, (c, ox, oy) => {
-        if (f === 0) {
-          rect(c, ox, oy, 3, o + 11, 3, 7, dark(p.pants));
-          rect(c, ox, oy, 6, o + 11, 3, 6, p.pants);
-          rect(c, ox, oy, 3, o + 18, 3, 1, p.shoes);
-          rect(c, ox, oy, 7, o + 17, 3, 1, p.shoes);
-        } else {
-          rect(c, ox, oy, 4, o + 11, 4, 7, p.pants);
-          rect(c, ox, oy, 4, o + 18, 5, 1, p.shoes);
+    const light = (hex: string): string => {
+      const n = parseInt(hex.slice(1), 16);
+      return `rgb(${Math.min(255, ((n >> 16) & 255) * 1.18 + 10) | 0},${Math.min(255, ((n >> 8) & 255) * 1.18 + 10) | 0},${Math.min(255, (n & 255) * 1.18 + 10) | 0})`;
+    };
+    const W = 14;
+    const H = 24;
+    const longTop = p.top === 'jacket' || p.top === 'hoodie' || p.top === 'suit' || p.top === 'uniform';
+    const draw = (c: CanvasRenderingContext2D, ox: number, oy: number, view: 0 | 1 | 2, f: number): void => {
+      const R = (x: number, y: number, w: number, h: number, col: string): void => {
+        c.fillStyle = col;
+        c.fillRect(ox + x, oy + y, w, h);
+      };
+      const back = view === 1;
+      const side = view === 2;
+      const lift = f === 0 ? 1 : 0;
+      const liftR = f === 0 ? 0 : 1;
+      const skirt = p.bottom === 'skirt' || p.top === 'dress';
+      const shorts = p.bottom === 'shorts';
+      const legTop = 16;
+      const legEnd = 22;
+      // ----- legs
+      if (!side) {
+        const lh = legEnd - legTop - lift;
+        const rh = legEnd - legTop - liftR;
+        const legCol = (skirt || shorts) && !(p.top === 'dress' && false) ? p.skin : p.pants;
+        const skinLen = skirt ? 5 : shorts ? 2 : 0;
+        for (const [lx, len] of [[4, lh], [8, rh]] as const) {
+          R(lx, legTop, 3, len, p.pants);
+          R(lx + 2, legTop + 1, 1, len - 1, dark(p.pants));
+          if (skinLen) R(lx, legTop + (skirt ? 1 : 3), 3, len - (skirt ? 1 : 3), legCol);
+          R(lx, legEnd - (lx === 4 ? lift : liftR), 3, 2, p.shoes);
+          R(lx, legEnd + 1 - (lx === 4 ? lift : liftR), 3, 1, dark(p.shoes, 0.6));
         }
-        rect(c, ox, oy, 4, o + 5, 4, 6, p.shirt);
-        rect(c, ox, oy, f === 0 ? 3 : 5, o + 5, 2, 5, dark(p.shirt));
-        rect(c, ox, oy, f === 0 ? 3 : 5, o + 10, 2, 1, p.skin);
-        rect(c, ox, oy, 4, o, 4, 5, p.skin);
-        rect(c, ox, oy, 4, o, 4, 2, p.hair);
-        rect(c, ox, oy, 4, o + 2, 1, 2, p.hair);
-        rect(c, ox, oy, 7, o + 3, 1, 1, '#1a1020');
-        if (p.cap) rect(c, ox, oy, 4, o, 5, 2, p.hair);
-      });
+      } else {
+        const a = f === 0 ? 2 : -2;
+        R(6 - a / 2 | 0, legTop, 3, 6, dark(p.pants));
+        R(6 + a / 2 | 0, legTop, 3, 6, p.pants);
+        if (skirt) R(5, legTop + 1, 5, 5, p.skin);
+        R(6 - a / 2 | 0, legEnd, 4, 2, p.shoes);
+        R(6 + a / 2 | 0, legEnd, 4, 2, p.shoes);
+      }
+      // ----- torso + arms
+      const tx = side ? 4 : 3;
+      const tw = side ? 6 : 8;
+      const torsoCol = p.top === 'tee' || p.top === 'tank' || p.top === 'dress' ? p.shirt : p.top === 'suit' ? p.shirt : p.shirt;
+      R(tx, 9, tw, 8, torsoCol);
+      R(tx, 15, tw, 1, dark(torsoCol)); // hem shading
+      R(tx + tw - 1, 10, 1, 6, dark(torsoCol, 0.84));
+      if (p.top === 'dress') {
+        R(tx - 1, 15, tw + 2, 5, p.shirt);
+        R(tx - 1, 19, tw + 2, 1, dark(p.shirt));
+      }
+      if (longTop && !side) {
+        // open front: lining stripe in the middle (jacket), zipper line or shirt+tie (suit)
+        if (!back) {
+          R(6, 9, 2, 7, p.top === 'suit' ? '#f4f4f8' : p.trim);
+          if (p.top === 'suit') R(7, 10, 1, 5, p.trim);
+          if (p.top === 'uniform') {
+            R(6, 9, 2, 7, dark(p.shirt, 0.9));
+            R(tx, 14, tw, 1, '#15151c');
+            R(7, 14, 1, 1, p.trim);
+            R(tx + 1, 11, 2, 2, p.trim); // badge/pocket
+          }
+          if (p.top === 'hoodie') {
+            R(5, 9, 4, 1, dark(p.shirt, 0.8));
+            R(4, 13, 6, 2, dark(p.shirt, 0.82));
+          }
+        } else if (p.top === 'hoodie') R(4, 8, 6, 2, dark(p.shirt, 0.85));
+      }
+      if (p.top === 'tank' && !side) R(tx, 9, 2, 2, p.skin), R(tx + tw - 2, 9, 2, 2, p.skin);
+      // arms
+      const armSleeve = longTop ? p.shirt : p.top === 'tee' ? p.shirt : p.top === 'dress' ? p.shirt : p.skin;
+      const swing = f === 0 ? 1 : 0;
+      const swingR = f === 0 ? 0 : 1;
+      if (!side) {
+        R(1, 9 + swing, 2, 6, armSleeve);
+        R(11, 9 + swingR, 2, 6, armSleeve);
+        if (!longTop) {
+          R(1, 12 + swing, 2, 3, p.skin);
+          R(11, 12 + swingR, 2, 3, p.skin);
+        }
+        R(1, 15 + swing, 2, 1, p.skin);
+        R(11, 15 + swingR, 2, 1, p.skin);
+      } else {
+        const ax = f === 0 ? 3 : 7;
+        R(ax, 9, 3, 6, longTop || p.top === 'tee' ? dark(p.shirt, 0.88) : dark(p.skin, 0.9));
+        R(ax, 15, 3, 1, p.skin);
+      }
+      // ----- head
+      const hx = side ? 4 : 4;
+      R(hx + (side ? 1 : 1), 8, 4, 1, dark(p.skin, 0.85)); // neck
+      R(hx, 2, 6, 6, p.skin);
+      R(hx, 7, 6, 1, dark(p.skin, 0.88)); // jaw shade
+      if (!back) {
+        if (!side) {
+          R(5, 4, 1, 1, '#1a1020');
+          R(8, 4, 1, 1, '#1a1020');
+          R(6, 6, 2, 1, dark(p.skin, 0.65));
+          if (p.acc === 'sun') R(4, 4, 6, 1, '#0c0c14');
+          if (p.acc === 'glasses') {
+            R(5, 4, 2, 1, '#e8e8f0');
+            R(7, 4, 2, 1, '#e8e8f0');
+          }
+          if (p.acc === 'beard') {
+            R(4, 6, 6, 2, p.hair);
+            R(6, 6, 2, 1, dark(p.skin, 0.65));
+          }
+        } else {
+          R(8, 4, 1, 1, '#1a1020');
+          R(9, 5, 1, 1, dark(p.skin, 0.85)); // nose
+          if (p.acc === 'sun') R(7, 4, 3, 1, '#0c0c14');
+          if (p.acc === 'glasses') R(7, 4, 3, 1, '#e8e8f0');
+          if (p.acc === 'beard') R(7, 6, 3, 2, p.hair);
+        }
+      }
+      // hair / headwear
+      const hair = p.hair;
+      const capCol = p.top === 'uniform' ? p.shirt : p.trim === p.shirt ? '#3a3a50' : p.trim;
+      switch (p.hs) {
+        case 'bald':
+          R(hx + 1, 2, 4, 1, light(p.skin));
+          break;
+        case 'short':
+          R(hx, 1, 6, 2, hair);
+          R(hx - (side ? 0 : 0), 3, 1, back || side ? 3 : 2, hair);
+          if (!side) R(hx + 5, 3, 1, back ? 3 : 2, hair);
+          if (back) R(hx, 3, 6, 3, hair);
+          break;
+        case 'long':
+          R(hx - 1, 1, 8, 2, hair);
+          R(hx - 1, 3, 1, 7, hair);
+          R(hx + 6, 3, 1, 7, hair);
+          if (back) R(hx - 1, 3, 8, 7, hair);
+          break;
+        case 'bun':
+          R(hx, 1, 6, 2, hair);
+          R(hx + 2, 0, 2, 1, hair);
+          R(hx, 3, 1, 2, hair);
+          R(hx + 5, 3, 1, 2, hair);
+          if (back) R(hx, 3, 6, 3, hair);
+          break;
+        case 'afro':
+          R(hx - 1, 0, 8, 4, hair);
+          R(hx - 1, 4, 1, 2, hair);
+          R(hx + 6, 4, 1, 2, hair);
+          if (back) R(hx - 1, 4, 8, 3, hair);
+          break;
+        case 'mohawk':
+          R(hx + 2, 0, 2, 3, hair);
+          R(hx + 2, 3, 2, back ? 3 : 0, hair);
+          R(hx, 2, 6, 1, dark(hair, 0.6));
+          break;
+        case 'cap':
+          R(hx, 1, 6, 2, capCol);
+          R(hx - 1, 2, 8, 1, dark(capCol, 0.78));
+          if (!back && !side) R(hx, 3, 6, 1, dark(capCol, 0.6));
+          if (side) R(hx + 5, 2, 3, 1, dark(capCol, 0.7));
+          if (back) R(hx, 3, 6, 2, hair);
+          if (p.top === 'uniform' && !back && !side) R(6, 1, 2, 1, p.trim);
+          break;
+      }
+      if (p.acc === 'hat' && p.hs !== 'cap') {
+        R(hx - 1, 2, 8, 1, '#e8d8a0');
+        R(hx + 1, 0, 4, 2, '#e8d8a0');
+        R(hx + 1, 1, 4, 1, '#c8602a');
+      }
+      if (p.badge && !back && !side) R(tx + 5, 11, 1, 1, '#ffd84a');
+      // soft top-left highlight on the torso for form
+      if (!side) R(tx + 1, 10, 1, 3, light(torsoCol));
+    };
+    for (const view of [0, 1] as const) {
+      for (let f = 0; f < 2; f++) this.cell(W, H, (c, ox, oy) => draw(c, ox, oy, view, f));
     }
+    for (let f = 0; f < 2; f++) this.cell(W, H, (c, ox, oy) => draw(c, ox, oy, 2, f));
     // dead (lying)
-    this.cell(20, 9, (c, ox, oy) => {
-      rect(c, ox, oy, 3, 5, 12, 3, '#7a0f1f');
-      rect(c, ox, oy, 5, 7, 9, 1, '#4a0612');
-      rect(c, ox, oy, 0, 2, 4, 4, p.skin);
-      rect(c, ox, oy, 0, 2, 4, 1, p.hair);
-      rect(c, ox, oy, 4, 2, 6, 4, p.shirt);
-      rect(c, ox, oy, 10, 2, 6, 4, p.pants);
-      rect(c, ox, oy, 16, 2, 3, 4, p.shoes);
+    this.cell(24, 10, (c, ox, oy) => {
+      const R = (x: number, y: number, w: number, h: number, col: string): void => {
+        c.fillStyle = col;
+        c.fillRect(ox + x, oy + y, w, h);
+      };
+      R(3, 6, 15, 3, '#7a0f1f');
+      R(6, 8, 11, 1, '#4a0612');
+      R(0, 2, 6, 5, p.skin);
+      R(0, 2, 6, 2, p.hair);
+      R(6, 3, 8, 5, p.shirt);
+      R(14, 3, 7, 5, p.pants);
+      R(21, 3, 3, 5, p.shoes);
     });
   }
 

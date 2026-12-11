@@ -34,6 +34,7 @@ export class BigMap {
       if (e.repeat) return;
       if (e.code === 'KeyM') this.toggle(!this.open);
       else if (e.code === 'Escape' && this.open) this.toggle(false);
+      else if (e.code === 'Escape') game.missions.cancelTalk();
     });
     this.cv.addEventListener('click', (e) => {
       const b = this.cv.getBoundingClientRect();
@@ -143,6 +144,21 @@ export class BigMap {
         g.stroke();
       }
     }
+    // route to the objective / waypoint along the road network
+    const rp = game.nav.pts;
+    if (rp.length >= 6) {
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = Math.max(4, W / 150);
+      g.beginPath();
+      g.moveTo(X(rp[0]), X(rp[1]));
+      for (let k = 2; k < rp.length; k += 2) g.lineTo(X(rp[k]), X(rp[k + 1]));
+      g.stroke();
+      g.strokeStyle = '#ff2f9a';
+      g.lineWidth = Math.max(2, W / 300);
+      g.stroke();
+    }
     // cops
     const vs = game.vehicles.list;
     for (let i = 0; i < vs.length; i++) {
@@ -152,14 +168,13 @@ export class BigMap {
       g.fillRect(X(v.x) - 3, X(v.z) - 3, 6, 6);
     }
     if (ms.waypoint) {
-      g.strokeStyle = '#fff';
+      g.fillStyle = '#fff';
+      g.strokeStyle = '#1b1536';
       g.lineWidth = 2;
       g.beginPath();
-      g.moveTo(X(ms.waypoint.x), X(ms.waypoint.z));
-      g.lineTo(X(game.px), X(game.pz));
-      g.setLineDash([6, 6]);
+      g.arc(X(ms.waypoint.x), X(ms.waypoint.z), W / 100, 0, 7);
+      g.fill();
       g.stroke();
-      g.setLineDash([]);
     }
     // player arrow (map is north-up in world axes, so rotate by the camera yaw)
     g.save();

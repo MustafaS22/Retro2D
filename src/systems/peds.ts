@@ -425,6 +425,19 @@ export class PedManager {
 
   render(batch: SpriteBatch, atlas: SpriteAtlas): void {
     const g = this.game;
+    // story contacts stand in front of their buildings, facing the street, with a little idle sway
+    const cs = g.missions.contacts;
+    for (let i = 0; i < cs.length; i++) {
+      const c = cs[i];
+      if (Math.abs(c.hub.x - g.px) > 90 || Math.abs(c.hub.z - g.pz) > 90) continue;
+      const toP = Math.atan2(g.px - c.hub.x, g.pz - c.hub.z);
+      const near = Math.hypot(g.px - c.hub.x, g.pz - c.hub.z) < 7;
+      const dx = near ? Math.sin(toP) : 0;
+      const dz = near ? Math.cos(toP) : c.faceZ;
+      const y = g.city.groundY(c.hub.x, c.hub.z);
+      pushHuman(batch, atlas, atlas.humanBase(c.variant), c.hub.x, y, c.hub.z, dx, dz, false, 0);
+      g.shadows.add(c.hub.x, y + 0.04, c.hub.z, 0.8, 0.8, 1.9, 0);
+    }
     for (let i = 0; i < this.list.length; i++) {
       const p = this.list[i];
       if (!p.active) continue;

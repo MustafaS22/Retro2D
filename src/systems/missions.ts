@@ -1,7 +1,8 @@
 import { VT } from '../entities/vehicleModels';
 import type { Vehicle } from '../entities/vehicle';
 import type { Game } from '../game';
-import { P } from '../config';
+import { NODES, P } from '../config';
+import { carSpot, nearestNode } from '../world/nav';
 
 export interface Loc {
   x: number;
@@ -31,12 +32,14 @@ interface Step {
 interface Contact {
   name: string;
   color: number;
+  /** where the contact stands (sidewalk in front of their building) */
   hub: Loc;
-  /** hub intersection + corner signs, used to drop the mission car beside the contact */
-  i: number;
-  j: number;
-  sx: number;
-  sz: number;
+  tag: string;
+  title: string;
+  faceZ: number;
+  variant: number;
+  greet: string;
+  idle: string;
 }
 
 export interface MissionDef {
@@ -63,7 +66,11 @@ export interface Blip {
 const PINK = 0xff2f73;
 const WHITE = 0xf2f2f6;
 const GREEN = 0x2fa86a;
-const R = (i: number, j: number): Loc => ({ x: i * P, z: j * P });
+/** a mission goal: the nearest real junction to the wanted grid spot, so it is always on a road */
+const R = (i: number, j: number): Loc => {
+  const n = nearestNode(i * P, j * P, true);
+  return { x: (n % NODES) * P, z: ((n / NODES) | 0) * P };
+};
 
 /** Story missions in five connected chains. Ids are stable (used for save data). */
 export class Missions {
@@ -88,20 +95,26 @@ export class Missions {
   private sprayCool = 0;
   private stepT = 0;
   waypoint: Loc | null = null;
+  /** conversation in progress (the world is frozen while it is open) */
+  talk: { ci: number; lines: string[]; idx: number; offer: MissionDef | null } | null = null;
+  /** contact index close enough to talk to, or -1 */
+  near = -1;
+  /** where the active objective is (for the route line), or null */
+  objective: Loc | null = null;
 
   constructor(private game: Game) {
     const c = game.city;
-    const hub = (i: number, j: number, sx: number, sz: number, name: string, color: number): void => {
-      const p = c.corner(i, j, sx, sz);
-      this.contacts.push({ name, color, hub: p, i, j, sx, sz });
+    const hub = (tag: string, name: string, title: string, color: number, variant: number, greet: string, idle: string): void => {
+      const d = c.doors[tag] ?? { x: c.spawn.x, z: c.spawn.z, faceZ: 1 };
+      this.contacts.push({ name, color, tag, title, hub: { x: d.x, z: d.z }, faceZ: d.faceZ, variant, greet, idle });
     };
-    hub(5, 5, -1, -1, 'Brian', 0xffd84a); // 0 pizza fixer, central park
-    hub(3, 4, 1, -1, 'Dot', 0xff7a4a); // 1 diner
-    hub(3, 1, -1, -1, 'Mike', 0x4fe8ff); // 2 marina
-    hub(2, 5, -1, 1, 'Jimmy', 0x9a7aff); // 3 stunt yard
-    hub(5, 2, 1, -1, 'Vince', 0xff4f6d); // 4 lot
-    hub(2, 2, -1, -1, 'Rosa', 0x7dff9a); // 5 houses
-    hub(6, 4, 1, -1, 'Dispatch', 0xffffff); // 6 gas station depot
+    hub('pizza', 'Brian', "Brian's Pizza", 0xffd84a, 2, "Hey, you must be the new kid. Brian. This is my place. Best slice in the Keys, and the best cover for a little side work.", 'Nothing right now. Grab a slice, come back later.');
+    hub('diner', 'Dot', "Dot's Diner", 0xff7a4a, 3, "Sit down, hon. Brian says you can drive. People owe me and I pay in cash, not pie.", "Kitchen's quiet. Come back when you've done something for Brian.");
+    hub('marina', 'Mike', 'Harbour Office', 0x4fe8ff, 4, "You're the one Dot talks about. I run the harbour. Boats, crates, no questions. That's how it works.", "Nothing floating my way yet. Dot's the one to impress.");
+    hub('garage', 'Jimmy', "Jimmy's Stunt Garage", 0x9a7aff, 5, "Hey! Finally, someone who's not scared of the ramp. Wanna fly?", 'Come back with a clean landing and I will have more.');
+    hub('lot', 'Vince', "Vince's Auto", 0xff4f6d, 6, "I do not deal with just anyone. Brian says you're solid. Prove it.", 'Not yet. Do some real work for Brian first.');
+    hub('realty', 'Rosa', 'Rosa Realty', 0x7dff9a, 7, "Darling! Keys, listings, a little muscle when the squatters get comfortable. Interested?", 'Nothing on the market for you today.');
+    hub('taxi', 'Dispatch', 'Keys Cab Co.', 0xffffff, 8, "Keys Cab dispatch. You drive, we pay. Simple. Take a shift?", 'Shift board is empty. Check back soon.');
     for (let i = 0; i < 16; i++) this.pool.push({ x: 0, z: 0, color: 0, hub: false });
     const L = this.list;
     const add = (m: MissionDef): void => void L.push(m);
@@ -115,7 +128,7 @@ export class Missions {
       outro: 'Not bad, kid. Tips are good down here.',
       steps: [
         { k: 'enter', text: 'Get in the sedan', veh: VT.Sedan, spawn: true },
-        { k: 'goto', text: 'Deliver the pizza to the green beacon', loc: R(7, 2), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Deliver the pizza to the green beacon', loc: R(10, 3), r: 7, car: true, t: -1 },
       ] });
     add({ id: 2, who: 0, title: 'Cold Delivery', blurb: 'Two stops, one van, no time.', req: [1], reward: 600,
       intro: 'Dot needs a van load of fish run across town. Two stops. Try not to dent it.',
@@ -123,8 +136,8 @@ export class Missions {
       keepHp: 0.35,
       steps: [
         { k: 'enter', text: 'Get in the van', veh: VT.Van, spawn: true },
-        { k: 'goto', text: 'Collect the crates at the diner', loc: R(4, 3), r: 7, car: true, t: -1 },
-        { k: 'goto', text: 'Drop them at the trailer park', loc: R(2, 3), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Collect the crates at the diner', loc: R(6, 4), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Drop them at the trailer park', loc: R(3, 5), r: 7, car: true, t: -1 },
       ] });
     add({ id: 3, who: 0, title: 'Pink Slip', blurb: 'A pink sports car owes Brian money.', req: [2], reward: 800,
       intro: 'Pink sports car. Owes me money. Wreck it and the debt is settled.',
@@ -139,8 +152,8 @@ export class Missions {
       outro: 'Ice is cold, tip is hot. Keep it up.',
       steps: [
         { k: 'enter', text: "Get in Dot's pickup", veh: VT.Pickup, spawn: true },
-        { k: 'goto', text: 'Take the supplies to the marina', loc: R(3, 1), r: 7, car: true, t: -1 },
-        { k: 'goto', text: 'Bring the ice back to the diner', loc: R(4, 3), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Take the supplies to the marina', loc: R(7, 2), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Bring the ice back to the diner', loc: R(6, 4), r: 7, car: true, t: -1 },
       ] });
     add({ id: 5, who: 1, title: 'Health Inspector', blurb: 'An inspector is about to shut Dot down.', req: [4], reward: 650,
       intro: 'A white sedan, county plates. Inspector. If he reaches the main road I am done. Take him out.',
@@ -162,8 +175,8 @@ export class Missions {
       keepHp: 0.3,
       steps: [
         { k: 'enter', text: 'Get in the pickup', veh: VT.Pickup, spawn: true },
-        { k: 'goto', text: 'Collect the parts at the trailer park', loc: R(2, 2), r: 7, car: true, t: -1 },
-        { k: 'goto', text: 'Deliver them to the marina', loc: R(3, 1), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Collect the parts at the trailer park', loc: R(3, 5), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Deliver them to the marina', loc: R(7, 2), r: 7, car: true, t: -1 },
       ] });
     add({ id: 8, who: 2, title: 'Night Shipment', blurb: 'Hot cargo, cops on your tail.', req: [7], reward: 1000,
       intro: 'This crate is hot. Cops will show up. Run it to the south marina and do not stop.',
@@ -172,18 +185,18 @@ export class Missions {
       steps: [
         { k: 'enter', text: 'Get in the pickup', veh: VT.Pickup, spawn: true },
         { k: 'stars', text: 'Grab the crate', n: 2 },
-        { k: 'goto', text: 'Run the crate to the south marina', loc: R(6, 8), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Run the crate to the south marina', loc: R(10, 8), r: 8, car: true, t: -1 },
       ] });
     add({ id: 9, who: 2, title: 'Dock Dash', blurb: 'Checkpoint time trial around the harbour.', req: [7], reward: 900,
       intro: 'Ten grand rides on a race I cannot lose. Show me your lap through the harbour checkpoints.',
       outro: 'Fast. Very fast. I like that.',
       steps: [
         { k: 'enter', text: 'Get in the sport car', veh: VT.Sport, spawn: true },
-        { k: 'goto', text: 'Checkpoint 1', loc: R(5, 1), r: 8, car: true, t: 30 },
-        { k: 'goto', text: 'Checkpoint 2', loc: R(7, 1), r: 8, car: true, t: 22 },
-        { k: 'goto', text: 'Checkpoint 3', loc: R(7, 3), r: 8, car: true, t: 22 },
-        { k: 'goto', text: 'Checkpoint 4', loc: R(5, 3), r: 8, car: true, t: 22 },
-        { k: 'goto', text: 'Finish at the marina', loc: R(3, 1), r: 8, car: true, t: 30 },
+        { k: 'goto', text: 'Checkpoint 1', loc: R(6, 2), r: 8, car: true, t: 30 },
+        { k: 'goto', text: 'Checkpoint 2', loc: R(8, 2), r: 8, car: true, t: 22 },
+        { k: 'goto', text: 'Checkpoint 3', loc: R(8, 4), r: 8, car: true, t: 22 },
+        { k: 'goto', text: 'Checkpoint 4', loc: R(6, 4), r: 8, car: true, t: 22 },
+        { k: 'goto', text: 'Finish at the marina', loc: R(7, 2), r: 8, car: true, t: 30 },
       ] });
     add({ id: 10, who: 2, title: 'Sink the Competition', blurb: 'Three rival crews, three wrecks.', req: [8, 9], reward: 1300,
       intro: 'A taxi, a pickup and a van, all rival crews. Wreck every one before they warn the others.',
@@ -212,10 +225,10 @@ export class Missions {
       outro: 'You are the fastest thing on this coast.',
       steps: [
         { k: 'enter', text: 'Get in the sport car', veh: VT.Sport, spawn: true },
-        { k: 'goto', text: 'Race to the north road', loc: R(2, 0), r: 9, car: true, t: -1 },
-        { k: 'goto', text: 'Run east along the beach', loc: R(5, 0), r: 9, car: true, t: 20 },
-        { k: 'goto', text: 'Keep going', loc: R(8, 0), r: 9, car: true, t: 20 },
-        { k: 'goto', text: 'Finish at the corner', loc: R(8, 2), r: 9, car: true, t: 18 },
+        { k: 'goto', text: 'Race to the north road', loc: R(3, 1), r: 9, car: true, t: -1 },
+        { k: 'goto', text: 'Run east along the beach', loc: R(5, 1), r: 9, car: true, t: 20 },
+        { k: 'goto', text: 'Keep going', loc: R(8, 2), r: 9, car: true, t: 20 },
+        { k: 'goto', text: 'Finish at the corner', loc: R(10, 2), r: 9, car: true, t: 18 },
       ] });
 
     // ---- Vince: the real crimes ----------------------------------------------------------------
@@ -223,9 +236,9 @@ export class Missions {
       intro: 'Brian vouches for you. Good. There is a sport car out by the stunt yard. Borrow it for me.',
       outro: 'Clean work. The buyer is happy.',
       steps: [
-        { k: 'enter', text: 'Steal the sport car by the stunt yard', veh: VT.Sport, spawn: true, at: { x: 1.5 * P + 4, z: 5 * P - 3 } },
+        { k: 'enter', text: 'Steal the sport car by the stunt yard', veh: VT.Sport, spawn: true, at: { x: c.doors.garage?.x ?? 0, z: c.doors.garage?.z ?? 0 } },
         { k: 'stars', text: 'Cops noticed', n: 1 },
-        { k: 'goto', text: "Bring it to Vince's lot", loc: R(5, 2), r: 8, car: true, t: -1 },
+        { k: 'goto', text: "Bring it to Vince's lot", loc: R(5, 6), r: 8, car: true, t: -1 },
       ] });
     add({ id: 15, who: 4, title: 'Chop Shop', blurb: 'Deliver an undamaged car.', req: [14], reward: 900,
       intro: 'Buyers pay for clean metal. Bring me this sedan, and do not scratch it.',
@@ -233,7 +246,7 @@ export class Missions {
       keepHp: 0.7,
       steps: [
         { k: 'enter', text: 'Get in the sedan', veh: VT.Sedan, spawn: true },
-        { k: 'goto', text: 'Deliver the sedan to the south side garage', loc: R(7, 6), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Deliver the sedan to the south side garage', loc: R(8, 7), r: 8, car: true, t: -1 },
       ] });
     add({ id: 16, who: 4, title: 'Clean Getaway', blurb: 'Lose a three star chase.', req: [14], reward: 1100,
       intro: 'I need to see you can shake a tail. Three stars. Lose them. Pay n Spray is your friend.',
@@ -249,9 +262,9 @@ export class Missions {
       keepHp: 0.15,
       steps: [
         { k: 'enter', text: 'Get in the pickup', veh: VT.Pickup, spawn: true },
-        { k: 'goto', text: 'Pull up at the gas station', loc: R(7, 4), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Pull up at the gas station', loc: R(10, 5), r: 8, car: true, t: -1 },
         { k: 'stars', text: 'Hold the place up', n: 4 },
-        { k: 'goto', text: 'Run for the south marina', loc: R(6, 8), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Run for the south marina', loc: R(10, 8), r: 8, car: true, t: -1 },
       ] });
     add({ id: 18, who: 4, title: 'Final Score', blurb: 'The big one. Needs everybody.', req: [17, 10, 6, 13], reward: 5000,
       intro: 'Dot, Mike and Jimmy all vouch for you. Downtown bank, five stars, then the marina. Everything we built is for this.',
@@ -259,10 +272,10 @@ export class Missions {
       keepHp: 0.1,
       steps: [
         { k: 'enter', text: 'Get in the van', veh: VT.Van, spawn: true },
-        { k: 'goto', text: 'Drive to the downtown bank', loc: R(5, 3), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Drive to the downtown bank', loc: R(7, 3), r: 8, car: true, t: -1 },
         { k: 'stars', text: 'Crack the vault', n: 5 },
         { k: 'survive', text: 'Hold out until the getaway boat arrives', n: 20 },
-        { k: 'goto', text: 'Make for the south marina', loc: R(6, 8), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Make for the south marina', loc: R(10, 8), r: 8, car: true, t: -1 },
       ] });
 
     // ---- Rosa: house flipper -------------------------------------------------------------------
@@ -271,9 +284,9 @@ export class Missions {
       outro: 'Sold, sold, and sold!',
       steps: [
         { k: 'enter', text: 'Get in the sedan', veh: VT.Sedan, spawn: true },
-        { k: 'goto', text: 'Keys for the west bungalow', loc: R(1, 3), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Keys for the east villa', loc: R(7, 3), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Keys for the beach house', loc: R(7, 7), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Keys for the west bungalow', loc: R(4, 3), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Keys for the east villa', loc: R(9, 7), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Keys for the beach house', loc: R(10, 7), r: 8, car: true, t: -1 },
       ] });
     add({ id: 20, who: 5, title: 'Squatters', blurb: 'Clear two pickups out of a listing.', req: [19], reward: 900,
       intro: 'Squatters in my listings, running a pickup each. Wreck them so they leave.',
@@ -288,28 +301,28 @@ export class Missions {
       outro: 'Five stars from the passenger.',
       steps: [
         { k: 'enter', text: 'Get in the taxi', veh: VT.Taxi, spawn: true },
-        { k: 'goto', text: 'Pick up the passenger', loc: R(1, 2), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Drop the passenger at the east end', loc: R(8, 3), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Pick up the passenger', loc: R(3, 5), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Drop the passenger at the east end', loc: R(10, 3), r: 8, car: true, t: -1 },
       ] });
     add({ id: 22, who: 6, title: 'Garbage Day', blurb: 'Make the three-stop route.', req: [21], reward: 700,
       intro: 'You did taxis fine. Bin lorry now. Three stops.',
       outro: 'It smells but it pays.',
       steps: [
         { k: 'enter', text: 'Get in the garbage truck', veh: VT.Garbage, spawn: true },
-        { k: 'goto', text: 'Stop 1 on the trailer street', loc: R(3, 2), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Stop 2 downtown', loc: R(5, 4), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Stop 3 by the beach', loc: R(7, 7), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 1 on the trailer street', loc: R(3, 6), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 2 downtown', loc: R(7, 4), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 3 by the beach', loc: R(10, 7), r: 8, car: true, t: -1 },
       ] });
     add({ id: 23, who: 6, title: 'Bus Route', blurb: 'Hit every stop on the loop.', req: [22], reward: 900,
       intro: 'Last job on the list. City bus, five stops, mind the passengers.',
       outro: 'Dispatch employee of the month.',
       steps: [
         { k: 'enter', text: 'Get in the bus', veh: VT.Bus, spawn: true },
-        { k: 'goto', text: 'Stop 1', loc: R(6, 6), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Stop 2', loc: R(4, 6), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Stop 3', loc: R(2, 6), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Stop 4', loc: R(2, 4), r: 8, car: true, t: -1 },
-        { k: 'goto', text: 'Back to the depot', loc: R(7, 4), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 1', loc: R(7, 6), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 2', loc: R(5, 7), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 3', loc: R(3, 7), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 4', loc: R(3, 5), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Back to the depot', loc: R(9, 5), r: 8, car: true, t: -1 },
       ] });
     void spray;
 
@@ -382,12 +395,62 @@ export class Missions {
     if (this.done.size === this.list.length) setTimeout(() => g.toast('100% - KING OF THE KEYS!'), 3500);
   }
 
+  // --------------------------------------------------------------- conversation
+  private contactMet = new Set<number>();
+
+  /** press E near a contact */
+  startTalk(): boolean {
+    const ci = this.near;
+    if (ci < 0 || this.cur || this.talk) return false;
+    const c = this.contacts[ci];
+    const m = this.nextFor(ci);
+    const first = !this.contactMet.has(ci);
+    this.contactMet.add(ci);
+    const lines: string[] = [];
+    if (!m) {
+      lines.push(first ? c.greet : c.idle);
+      if (first) lines.push(c.idle);
+      this.talk = { ci, lines, idx: 0, offer: null };
+    } else {
+      if (first) lines.push(c.greet);
+      lines.push(m.intro);
+      lines.push(`${m.title}: ${m.blurb} Pays $${m.reward}. Take it?  [E] Accept   [Esc] Not now`);
+      this.talk = { ci, lines, idx: 0, offer: m };
+    }
+    this.showTalk();
+    return true;
+  }
+
+  private showTalk(): void {
+    const t = this.talk!;
+    this.game.hud.say(this.contacts[t.ci].name, t.lines[t.idx], 9999);
+  }
+
+  /** E / tap while talking: next line, or accept the job on the last line */
+  advanceTalk(): void {
+    const t = this.talk;
+    if (!t) return;
+    if (t.idx < t.lines.length - 1) {
+      t.idx++;
+      this.showTalk();
+      return;
+    }
+    this.talk = null;
+    this.game.hud.hideSay();
+    if (t.offer) this.begin(t.offer);
+  }
+
+  cancelTalk(): void {
+    if (!this.talk) return;
+    this.talk = null;
+    this.game.hud.hideSay();
+  }
+
   // ------------------------------------------------------------------- flow
   private begin(m: MissionDef): void {
     this.cur = m;
     this.step = -1;
     this.car = null;
-    this.game.say(this.contacts[m.who].name, m.intro);
     this.game.toast(m.title.toUpperCase());
     this.nextStep();
   }
@@ -406,17 +469,8 @@ export class Missions {
     this.timed = false;
     if (s.k === 'enter' && s.spawn) {
       const c = this.contacts[m.who];
-      let x: number, z: number, yaw: number;
-      if (s.at) {
-        x = s.at.x;
-        z = s.at.z;
-        yaw = 0;
-      } else {
-        x = c.i * P + c.sx * 15;
-        z = c.j * P + c.sz * 2.7;
-        yaw = c.sx > 0 ? Math.PI / 2 : -Math.PI / 2;
-      }
-      const v = g.vehicles.spawn(s.veh ?? VT.Sedan, x, z, yaw);
+      const sp = carSpot(s.at ? s.at.x : c.hub.x, s.at ? s.at.z : c.hub.z);
+      const v = g.vehicles.spawn(s.veh ?? VT.Sedan, sp.x, sp.z, sp.yaw);
       if (v) {
         v.hp = v.maxHp;
         this.car = v;
@@ -490,16 +544,12 @@ export class Missions {
     const pz = g.pz;
     const driving = !g.player.onFoot && !!g.playerVeh;
 
+    this.near = -1;
     if (!this.cur) {
-      if (this.lockT <= 0) {
+      if (!driving && !this.talk) {
         for (let ci = 0; ci < this.contacts.length; ci++) {
           const c = this.contacts[ci];
-          const m = this.nextFor(ci);
-          if (!m) continue;
-          if (Math.hypot(c.hub.x - px, c.hub.z - pz) < 3.6) {
-            this.begin(m);
-            break;
-          }
+          if (Math.hypot(c.hub.x - px, c.hub.z - pz) < 3.4) this.near = ci;
         }
       }
       this.updateBlips();
@@ -641,6 +691,7 @@ export class Missions {
   /** rebuild the blip list (hub markers when idle, the current objective when on a mission) */
   private updateBlips(): void {
     this.nBlips = 0;
+    this.objective = null;
     const m = this.cur;
     if (!m) {
       for (let ci = 0; ci < this.contacts.length; ci++) {
@@ -649,14 +700,24 @@ export class Missions {
     } else {
       const s = m.steps[this.step];
       if (s) {
-        if (s.k === 'goto') this.addBlip(s.loc!.x, s.loc!.z, 0x7dff9a, false);
-        else if (s.k === 'enter' && this.car && !this.car.wreck) this.addBlip(this.car.x, this.car.z, 0xffd84a, false);
+        if (s.k === 'goto') {
+          this.addBlip(s.loc!.x, s.loc!.z, 0x7dff9a, false);
+          this.objective = s.loc!;
+        } else if (s.k === 'enter' && this.car && !this.car.wreck) {
+          this.addBlip(this.car.x, this.car.z, 0xffd84a, false);
+          this.objective = this.car;
+        }
         else if (s.k === 'wreck') {
-          for (const t of this.targets) if (!t.wreck && t.active) this.addBlip(t.x, t.z, 0xff4f6d, false);
+          for (const t of this.targets) {
+            if (t.wreck || !t.active) continue;
+            this.addBlip(t.x, t.z, 0xff4f6d, false);
+            if (!this.objective) this.objective = t;
+          }
         }
         else if (s.k === 'jump') {
           const st = this.game.city.stunt;
           this.addBlip(st.launchX, st.launchZ, 0x4fe8ff, false);
+          this.objective = { x: st.launchX, z: st.launchZ };
           this.addBlip((st.landX0 + st.landX1) / 2, (st.landZ0 + st.landZ1) / 2, 0x7dff9a, false);
         }
       }

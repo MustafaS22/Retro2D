@@ -38,6 +38,27 @@ export class Hud {
     this.toastT = secs;
   }
 
+  hideSay(): void {
+    this.dlgT = 0;
+    this.dialog.classList.remove('on');
+  }
+
+  private promptEl: HTMLElement | null = null;
+  private promptTxt = '';
+  /** floating action prompt such as 'E  Talk to Brian'; null hides it */
+  setPrompt(t: string | null): void {
+    const v = t ?? '';
+    if (v === this.promptTxt) return;
+    this.promptTxt = v;
+    if (!this.promptEl) {
+      this.promptEl = document.createElement('div');
+      this.promptEl.id = 'prompt';
+      document.getElementById('app')!.appendChild(this.promptEl);
+    }
+    this.promptEl.textContent = v;
+    this.promptEl.classList.toggle('on', !!t);
+  }
+
   /** mission dialogue box with a tiny pixel portrait */
   say(name: string, text: string, secs = 4.2): void {
     this.dlgName.textContent = name;

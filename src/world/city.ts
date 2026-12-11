@@ -2,11 +2,20 @@ import * as THREE from 'three';
 import { BLOCKS, CORNER, CURB_H, HALF_ROAD, NODES, P, PARK_OFF, WORLD } from '../config';
 import { Rng } from '../util/math';
 import { MeshBuilder, type Hex } from '../render/builder';
-import { genBeach, genCommercial, genFarm, genGas, genHouses, genKey, genMarina, genPort, genSwamp, genTrailers, type DCtx } from './districts';
+import { shopFront, type ShopSpec, genBeach, genCommercial, genFarm, genGas, genHouses, genKey, genMarina, genPort, genSwamp, genTrailers, type DCtx } from './districts';
 import { Blk, blockGrid, edgeH, edgeV, isBridgeH, isLand, linked, nodeDeg, nodeOk } from './layout';
 import * as PR from './props';
 
 export { Blk };
+
+const SHOPS: { bi: number; bj: number; north: boolean; spec: ShopSpec }[] = [
+  { bi: 6, bj: 2, north: true, spec: { tag: 'pizza', kind: 'pizza', wall: 0xf6e0b0, awn: 0xd8453a, roof: 0xa84a38, glow: 0xffd84a } },
+  { bi: 5, bj: 4, north: true, spec: { tag: 'diner', kind: 'diner', wall: 0xbfe6e0, awn: 0x2fa8a0, roof: 0x2f7a7a, glow: 0xff7a4a } },
+  { bi: 6, bj: 6, north: false, spec: { tag: 'garage', kind: 'garage', wall: 0x9a94c0, awn: 0x6a50d0, roof: 0x4a4a68, glow: 0x9a7aff } },
+  { bi: 5, bj: 5, north: false, spec: { tag: 'lot', kind: 'lot', wall: 0xd8d0e0, awn: 0xc83a58, roof: 0x6a3a48, glow: 0xff4f6d } },
+  { bi: 4, bj: 3, north: true, spec: { tag: 'realty', kind: 'realty', wall: 0xf8e4e8, awn: 0x3aa86a, roof: 0x7a9a5a, glow: 0x7dff9a } },
+  { bi: 9, bj: 4, north: true, spec: { tag: 'taxi', kind: 'taxi', wall: 0xf4f0d0, awn: 0xe0b020, roof: 0x6a6a7a, glow: 0xffffff } },
+];
 
 export interface Building {
   x0: number;
@@ -113,6 +122,8 @@ export class City {
   private wm = new MeshBuilder();
   /** street props (lamps, signals, hydrants…) never dissolve; they live in their own mesh */
   private pm!: MeshBuilder;
+  /** where contact NPCs stand: sidewalk in front of their building */
+  readonly doors: Record<string, { x: number; z: number; faceZ: number }> = {};
   readonly spawn = { x: 0, z: 0 };
   readonly startCar: Spot = { x: 0, z: 0, yaw: 0 };
   readonly spray = { x: 0, z: 0 };
@@ -637,9 +648,11 @@ export class City {
       building: (a, b, c, d, h) => this.buildings.push({ x0: a, z0: b, x1: c, z1: d, h }),
       park: (x, z, yaw) => this.lotSpots.push({ x, z, yaw }),
       lot: (x, z, yaw) => this.lotSpots.push({ x, z, yaw }),
+      door: (tag, x, z, faceZ) => void (this.doors[tag] = { x, z, faceZ }),
     };
-    const r = { x0, z0, x1, z1 };
-    void bi; void bj;
+    let r = { x0, z0, x1, z1 };
+    const shop = SHOPS.find((q) => q.bi === bi && q.bj === bj);
+    if (shop) r = shopFront(ctx, r, shop.spec, shop.north);
     if (type === Blk.Houses) genHouses(ctx, r);
     else if (type === Blk.Trailer) genTrailers(ctx, r);
     else if (type === Blk.Commercial) genCommercial(ctx, r);

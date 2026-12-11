@@ -1,4 +1,5 @@
-import { BLOCKS, CAM_YAW, HALF_ROAD, P, WORLD } from '../config';
+import { BLOCKS, CAM_YAW, HALF_ROAD, NODES, P, WORLD } from '../config';
+import { edgeH, edgeV, isBridgeH, isLand, nodeOk } from '../world/layout';
 import { Drv } from '../entities/vehicle';
 import { Blk, type City } from '../world/city';
 import type { Game } from '../game';
@@ -26,20 +27,39 @@ export class Minimap {
     const g = c.getContext('2d')!;
     g.fillStyle = '#2ba7a6'; // sea
     g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = '#e6d29a'; // beach ring inside the sea wall
-    g.fillRect(M - 20, M - 20, WORLD + 40, WORLD + 40);
-    g.fillStyle = '#5ab84e';
-    g.fillRect(M - HALF_ROAD - 1, M - HALF_ROAD - 1, WORLD + HALF_ROAD * 2 + 2, WORLD + HALF_ROAD * 2 + 2);
-    g.fillStyle = '#4f4e66';
-    for (let k = 0; k <= BLOCKS; k++) {
-      g.fillRect(M - HALF_ROAD, M + k * P - HALF_ROAD, WORLD + HALF_ROAD * 2, HALF_ROAD * 2);
-      g.fillRect(M + k * P - HALF_ROAD, M - HALF_ROAD, HALF_ROAD * 2, WORLD + HALF_ROAD * 2);
+    // lighter shallows around land blocks
+    g.fillStyle = '#4cc4bc';
+    for (let bj = -1; bj <= BLOCKS; bj++) {
+      for (let bi = -1; bi <= BLOCKS; bi++) {
+        if (isLand(bi, bj)) g.fillRect(M + bi * P - 6, M + bj * P - 6, P + 12, P + 12);
+      }
     }
+    const col = (t: Blk): string =>
+      t === Blk.Park ? '#3c8a4e' : t === Blk.Houses ? '#7ec26a' : t === Blk.Trailer ? '#cdb98e' : t === Blk.Commercial || t === Blk.Gas ? '#6a687e' : t === Blk.Marina ? '#2fb8c0' : t === Blk.Beach || t === Blk.Key ? '#e6d29a' : t === Blk.Stunt ? '#7a6a3a' : t === Blk.Lot ? '#5a5870' : t === Blk.Swamp ? '#4a7a52' : t === Blk.Farm ? '#b8b04a' : t === Blk.Port ? '#8a8898' : '#d8c9a2';
     for (let bj = 0; bj < BLOCKS; bj++) {
       for (let bi = 0; bi < BLOCKS; bi++) {
-        const t = city.block(bi, bj);
-        g.fillStyle = t === Blk.Park ? '#3c8a4e' : t === Blk.Houses ? '#7ec26a' : t === Blk.Trailer ? '#cdb98e' : t === Blk.Commercial || t === Blk.Gas ? '#6a687e' : t === Blk.Marina ? '#2fb8c0' : t === Blk.Beach ? '#e6d29a' : t === Blk.Stunt ? '#7a6a3a' : t === Blk.Lot ? '#5a5870' : '#d8c9a2';
-        g.fillRect(M + bi * P + HALF_ROAD, M + bj * P + HALF_ROAD, P - ROAD(), P - ROAD());
+        if (!isLand(bi, bj)) continue;
+        g.fillStyle = '#e6d29a';
+        g.fillRect(M + bi * P + HALF_ROAD - 3, M + bj * P + HALF_ROAD - 3, P - HALF_ROAD * 2 + 6, P - HALF_ROAD * 2 + 6);
+        g.fillStyle = col(city.block(bi, bj));
+        g.fillRect(M + bi * P + HALF_ROAD, M + bj * P + HALF_ROAD, P - HALF_ROAD * 2, P - HALF_ROAD * 2);
+      }
+    }
+    // roads only where they exist
+    for (let j = 0; j < NODES; j++) {
+      for (let i = 0; i < NODES; i++) {
+        if (nodeOk(i, j)) {
+          g.fillStyle = '#4f4e66';
+          g.fillRect(M + i * P - HALF_ROAD, M + j * P - HALF_ROAD, HALF_ROAD * 2, HALF_ROAD * 2);
+        }
+        if (edgeH(i, j)) {
+          g.fillStyle = isBridgeH(i, j) ? '#8a86a8' : '#4f4e66';
+          g.fillRect(M + i * P + HALF_ROAD, M + j * P - HALF_ROAD, P - HALF_ROAD * 2, HALF_ROAD * 2);
+        }
+        if (edgeV(i, j)) {
+          g.fillStyle = '#4f4e66';
+          g.fillRect(M + i * P - HALF_ROAD, M + j * P + HALF_ROAD, HALF_ROAD * 2, P - HALF_ROAD * 2);
+        }
       }
     }
     for (const b of city.buildings) {
@@ -65,6 +85,19 @@ export class Minimap {
     g.translate(S / 2, S / 2);
     g.rotate(CAM_YAW);
     g.drawImage(this.map, -Math.round(px + M), -Math.round(pz + M));
+    const rp = game.nav.pts;
+    if (rp.length >= 6) {
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 3;
+      g.lineJoin = 'round';
+      g.beginPath();
+      g.moveTo(Math.round(rp[0] - px), Math.round(rp[1] - pz));
+      for (let k = 2; k < rp.length; k += 2) g.lineTo(Math.round(rp[k] - px), Math.round(rp[k + 1] - pz));
+      g.stroke();
+      g.strokeStyle = '#ff2f9a';
+      g.lineWidth = 1.5;
+      g.stroke();
+    }
     const blink = (game.time * 4) & 1;
     // vehicles
     const vs = game.vehicles.list;
@@ -140,8 +173,4 @@ function hexStr(c: number): string {
     hexCache.set(c, s);
   }
   return s;
-}
-
-function ROAD(): number {
-  return HALF_ROAD * 2;
 }
