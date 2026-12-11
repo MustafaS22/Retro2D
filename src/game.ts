@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAM_YAW, LOW_END, ZOOM_LEVELS } from './config';
+import { CAM_YAW, LOW_END, ZOOM_LEVELS, ZOOM_MAX, ZOOM_MIN } from './config';
 import { Input, TouchControls } from './core/input';
 import { Drv, type Vehicle } from './entities/vehicle';
 import { BeamBatch, DecalBatch, GlowBatch, Particles, PK, ShadowBatch, TrafficLights } from './render/effects';
@@ -100,8 +100,8 @@ export class Game {
   private flashX = 0;
   private flashZ = 0;
   private zoomIdx = 1;
-  private zoomBase = 1.15;
-  private zoomCur = 1.15;
+  private zoomBase = ZOOM_LEVELS[1];
+  private zoomCur = ZOOM_LEVELS[1];
   private camX = 0;
   private camZ = 0;
   private shakeMag = 0;
@@ -236,7 +236,7 @@ export class Game {
       this.zoomBase = ZOOM_LEVELS[this.zoomIdx];
     }
     const pinch = inp.takePinch();
-    if (pinch !== 1) this.zoomBase = clamp(this.zoomBase * pinch, 0.62, 2.0);
+    if (pinch !== 1) this.zoomBase = clamp(this.zoomBase * pinch, ZOOM_MIN, ZOOM_MAX);
     if (inp.takeSkip()) this.dayNight.skip(3);
 
     if (pl.dead) {

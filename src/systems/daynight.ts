@@ -13,8 +13,8 @@ export class DayNight {
   // palette endpoints (display-space)
   private static readonly DAY_SUN = [1.08, 1.04, 0.9];
   private static readonly DAY_SHADOW = [0.5, 0.45, 0.8];
-  private static readonly GOLD_SUN = [1.2, 0.78, 0.52];
-  private static readonly GOLD_SHADOW = [0.55, 0.38, 0.66];
+  private static readonly GOLD_SUN = [1.26, 0.72, 0.6];
+  private static readonly GOLD_SHADOW = [0.55, 0.34, 0.7];
   private static readonly NIGHT_SUN = [0.3, 0.36, 0.64];
   private static readonly NIGHT_SHADOW = [0.15, 0.12, 0.32];
 

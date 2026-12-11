@@ -38,6 +38,17 @@ const PEDS: Pal[] = [
   { skin: '#a46f48', hair: '#1a1018', shirt: '#e8e8f0', pants: '#6a3a5a', shoes: '#222' },
   { skin: '#f0c4a0', hair: '#9a9aa8', shirt: '#7a8a3a', pants: '#3a3a3a', shoes: '#111' },
   { skin: '#e2ae88', hair: '#2a1a12', shirt: '#d86a2a', pants: '#2a2a50', shoes: '#222' },
+  // beach-town crowd: bright shirts, shorts, blonde / red / white hair
+  { skin: '#f1c9a5', hair: '#e8c860', shirt: '#ff5aa8', pants: '#f0e6c8', shoes: '#e8e8f0' },
+  { skin: '#d9a07a', hair: '#1a1018', shirt: '#2fd0c0', pants: '#3a6ab8', shoes: '#f0f0f0' },
+  { skin: '#8a5a3a', hair: '#0e0a10', shirt: '#ffffff', pants: '#d8a850', shoes: '#333' },
+  { skin: '#f4d0b0', hair: '#c84a2a', shirt: '#ffd23a', pants: '#2fa86a', shoes: '#222' },
+  { skin: '#b8855a', hair: '#161018', shirt: '#6ae86a', pants: '#e8e8f0', shoes: '#e0475b' },
+  { skin: '#e8b48a', hair: '#e8e8ee', shirt: '#a06ad8', pants: '#8a7a6a', shoes: '#222' },
+  { skin: '#f0c4a0', hair: '#5a3a22', shirt: '#ff8a5a', pants: '#f4f0e0', shoes: '#c8a060' },
+  { skin: '#a46f48', hair: '#1a1018', shirt: '#e0303a', pants: '#2a2a40', shoes: '#f4f4f4' },
+  { skin: '#e2ae88', hair: '#e8c860', shirt: '#5ad0ff', pants: '#e8d8a0', shoes: '#f0f0f0' },
+  { skin: '#f4d0b0', hair: '#2a1a12', shirt: '#ff7ac8', pants: '#58c8e8', shoes: '#f0f0f0' },
 ];
 const COPS: Pal[] = [
   { skin: '#e8b48a', hair: '#1c2a6a', shirt: '#2f46a8', pants: '#1c2450', shoes: '#0c0c12', cap: true, badge: true },

@@ -136,6 +136,42 @@ export class MeshBuilder {
     t(wHi, 1);
   }
 
+
+  /**
+   * Gable roof over the footprint x0..x1 / z0..z1 starting at height y. The ridge runs along X when
+   * `alongX` (slopes face +/-z), otherwise along Z. `over` is the eave overhang; gable ends are filled with `wall`.
+   */
+  gable(x0: number, z0: number, x1: number, z1: number, y: number, rise: number, alongX: boolean, roof: Hex, wall: Hex, over = 0.5): void {
+    const yr = y + rise;
+    if (alongX) {
+      const zm = (z0 + z1) / 2;
+      const hd = (z1 - z0) / 2 + over;
+      const xa = x0 - over;
+      const xb = x1 + over;
+      const l = Math.hypot(hd, rise);
+      this.face([xa, yr, zm, xa, y, zm + hd, xb, y, zm + hd, xb, yr, zm], 0, hd / l, rise / l, roof, null);
+      this.face([xa, yr, zm, xb, yr, zm, xb, y, zm - hd, xa, y, zm - hd], 0, hd / l, -rise / l, roof, null);
+      this.tri(x1, y, z1, x1, y, z0, x1, yr, zm, 1, 0, 0, wall);
+      this.tri(x0, y, z0, x0, y, z1, x0, yr, zm, -1, 0, 0, wall);
+    } else {
+      const xm = (x0 + x1) / 2;
+      const hd = (x1 - x0) / 2 + over;
+      const za = z0 - over;
+      const zb = z1 + over;
+      const l = Math.hypot(hd, rise);
+      this.face([xm, yr, zb, xm + hd, y, zb, xm + hd, y, za, xm, yr, za], rise / l, hd / l, 0, roof, null);
+      this.face([xm, yr, za, xm - hd, y, za, xm - hd, y, zb, xm, yr, zb], -rise / l, hd / l, 0, roof, null);
+      this.tri(x0, y, z1, x1, y, z1, xm, yr, z1, 0, 0, 1, wall);
+      this.tri(x1, y, z0, x0, y, z0, xm, yr, z0, 0, 0, -1, wall);
+    }
+  }
+
+  /** vertical double-sided triangle (sails, pennants) in the plane z = const */
+  sailZ(x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, z: number, col: Hex): void {
+    this.tri(x0, y0, z, x1, y1, z, x2, y2, z, 0, 0, 1, col);
+    this.tri(x0, y0, z, x2, y2, z, x1, y1, z, 0, 0, -1, col);
+  }
+
   /** cylinder along the X axis (wheels) */
   cylX(cx: number, cy: number, cz: number, r: number, hw: number, seg: number, col: Hex, cap: Hex, f1 = 0): void {
     for (let i = 0; i < seg; i++) {

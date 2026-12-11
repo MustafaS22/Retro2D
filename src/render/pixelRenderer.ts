@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAM_PITCH, CAM_YAW, NOMINAL_PX } from '../config';
+import { CAM_PITCH, CAM_YAW, NOMINAL_PX, TARGET_SHORT } from '../config';
 import { BLIT_FS, BLIT_VS, U } from './materials';
 
 /**
@@ -17,7 +17,7 @@ export class PixelRenderer {
   private blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private blitMat: THREE.ShaderMaterial;
 
-  targetShort = 250;
+  targetShort = TARGET_SHORT;
   zoomF = 1;
   scale = 3;
   rtW = 2;

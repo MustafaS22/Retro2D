@@ -106,3 +106,12 @@ No audio yet (all feedback is visual).
 ## Tropical "Keys" theme
 
 Inspired by the *I Remade GTA 6 as a Retro Game* devlog: the town is an island ringed by a sand beach, a low sea wall and ocean (with piers and boats), lined with palms and red flame trees, pastel low-rise buildings, overhead utility wires, and a bus / garbage truck / pickup in traffic. The HUD follows the reference layout: cash and wanted stars top-right, a square minimap bottom-left on desktop (top-left on touch), and a mission dialogue box with a portrait. Add `?debug` to the URL for a perf overlay.
+
+## "Keys town" rework (reference-video pass)
+
+- **Camera / resolution:** render target raised to 340 px short side (250 on low-end / touch), so the pixel grid is finer like the reference; default zoom shows ~30 world units of height.
+- **Map:** 9x9 district map (`DISTRICTS` in `src/world/city.ts`) with beach, marina, suburban gable-roof houses (yards, driveways, mailboxes, picket fences, pools, boats on trailers), trailer park, commercial strip (diner, shops, striped parking lot, sign, bus stop), gas station, downtown core, central park, stunt yard and spray lot. Generators live in `src/world/districts.ts`.
+- **Roads:** dashed white centre line and solid white edge lines.
+- **NPCs:** 19 outfit variants with front/back/side walk cycles; blue-uniform cops.
+- **Daylight:** pinker/purpler golden hour, purple shadows, lit windows and lamps at night.
+- Not replicated: curved roads (the traffic/collision engine is grid-based), the video's own art assets, and the weapon wheel.

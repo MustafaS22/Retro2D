@@ -37,7 +37,7 @@ export class Minimap {
     for (let bj = 0; bj < BLOCKS; bj++) {
       for (let bi = 0; bi < BLOCKS; bi++) {
         const t = city.block(bi, bj);
-        g.fillStyle = t === Blk.Park ? '#3c8a4e' : t === Blk.Stunt ? '#7a6a3a' : t === Blk.Lot ? '#5a5870' : '#d8c9a2';
+        g.fillStyle = t === Blk.Park ? '#3c8a4e' : t === Blk.Houses ? '#7ec26a' : t === Blk.Trailer ? '#cdb98e' : t === Blk.Commercial || t === Blk.Gas ? '#6a687e' : t === Blk.Marina ? '#2fb8c0' : t === Blk.Beach ? '#e6d29a' : t === Blk.Stunt ? '#7a6a3a' : t === Blk.Lot ? '#5a5870' : '#d8c9a2';
         g.fillRect(M + bi * P + HALF_ROAD, M + bj * P + HALF_ROAD, P - ROAD(), P - ROAD());
       }
     }

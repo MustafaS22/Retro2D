@@ -2,13 +2,34 @@ import * as THREE from 'three';
 import { BLOCKS, CORNER, CURB_H, HALF_ROAD, NODES, P, PARK_OFF, WALL_PAD, WORLD } from '../config';
 import { Rng } from '../util/math';
 import { MeshBuilder, type Hex } from '../render/builder';
+import { genBeach, genCommercial, genGas, genHouses, genMarina, genTrailers, type DCtx } from './districts';
 
 export const enum Blk {
   Buildings = 0,
   Park = 1,
   Stunt = 2,
   Lot = 3,
+  Houses = 4,
+  Trailer = 5,
+  Commercial = 6,
+  Gas = 7,
+  Marina = 8,
+  Beach = 9,
 }
+
+/** district map, row = block z, col = block x */
+const DISTRICTS = [
+  'BBMMBBBBB',
+  'BHHCCLHHB',
+  'HHTHCDDHH',
+  'HHHCDDGHH',
+  'THHCPDDHT',
+  'HSHHCDHHH',
+  'HTHHCHHTH',
+  'BHHHHHHHB',
+  'BBMBBBMBB',
+];
+const DCODE: Record<string, number> = { B: 9, M: 8, H: 4, T: 5, C: 6, G: 7, D: 0, P: 1, S: 2, L: 3 };
 
 export interface Building {
   x0: number;
@@ -133,11 +154,7 @@ export class City {
 
   constructor() {
     this.blockType = new Array(BLOCKS * BLOCKS).fill(Blk.Buildings);
-    this.blockType[3 * BLOCKS + 3] = Blk.Park;
-    this.blockType[5 * BLOCKS + 1] = Blk.Stunt;
-    this.blockType[1 * BLOCKS + 5] = Blk.Lot;
-    this.blockType[1 * BLOCKS + 1] = Blk.Park;
-    this.blockType[5 * BLOCKS + 5] = Blk.Park;
+    for (let bj = 0; bj < BLOCKS; bj++) for (let bi = 0; bi < BLOCKS; bi++) this.blockType[bj * BLOCKS + bi] = DCODE[DISTRICTS[bj][bi]] as Blk;
     for (let i = 0; i < GW * GW; i++) {
       this.bGrid.push([]);
       this.cGrid.push([]);
@@ -346,10 +363,11 @@ export class City {
     this.makeSpots(rng);
 
     // start location: south sidewalk of the central park
-    this.spawn.x = 3.5 * P;
-    this.spawn.z = 4 * P - 7.4;
-    this.startCar.x = 3.5 * P + 6;
-    this.startCar.z = 4 * P - PARK_OFF;
+    const mid = (BLOCKS >> 1) + 0.5;
+    this.spawn.x = mid * P;
+    this.spawn.z = ((BLOCKS >> 1) + 1) * P - 7.4;
+    this.startCar.x = mid * P + 6;
+    this.startCar.z = ((BLOCKS >> 1) + 1) * P - PARK_OFF;
     this.startCar.yaw = Math.PI / 2;
     return m.build();
   }
@@ -389,15 +407,20 @@ export class City {
         }
       }
     }
-    // double yellow centre lines per segment
+    // dashed white centre line + solid white edge lines per segment (reference look)
     for (let k = 0; k < NODES; k++) {
       for (let s = 0; s < NODES - 1; s++) {
         const a = s * P + 12;
         const b = (s + 1) * P - 12;
-        m.flat(a, k * P - 0.3, b, k * P - 0.12, y, C.yellow);
-        m.flat(a, k * P + 0.12, b, k * P + 0.3, y, C.yellow);
-        m.flat(k * P - 0.3, a, k * P - 0.12, b, y, C.yellow);
-        m.flat(k * P + 0.12, a, k * P + 0.3, b, y, C.yellow);
+        for (let t = a + 0.5; t + 2.4 < b; t += 5) {
+          m.flat(t, k * P - 0.14, t + 2.4, k * P + 0.14, y, C.white);
+          m.flat(k * P - 0.14, t, k * P + 0.14, t + 2.4, y, C.white);
+        }
+        for (const o of [-1, 1]) {
+          const e = k * P + o * (HALF_ROAD - 1.1);
+          m.flat(a, e - 0.1, b, e + 0.1, y, C.white);
+          m.flat(e - 0.1, a, e + 0.1, b, y, C.white);
+        }
       }
     }
   }
@@ -477,6 +500,8 @@ export class City {
         this.addBox(qx - 1, qz - 1, qx + 1, qz + 1, 2.3);
         this.casters.push({ x: qx, z: qz, w: 2, d: 2, h: 2 });
       }
+    } else if (type >= Blk.Houses) {
+      this.district(m, type, bi, bj, lx0, lz0, lx1, lz1, rng);
     } else {
       // parking lot with a spray shop canopy
       m.flat(lx0, lz0, lx1, lz1, yy, C.asphalt);
@@ -504,6 +529,36 @@ export class City {
       this.spray.x = cx;
       this.spray.z = cz;
     }
+  }
+
+  private district(m: MeshBuilder, type: Blk, bi: number, bj: number, x0: number, z0: number, x1: number, z1: number, rng: Rng): void {
+    const ctx: DCtx = {
+      m,
+      w: m,
+      rng,
+      collide: (a, b, c, d, top) => this.addBox(a, b, c, d, top),
+      circle: (x, z, r) => this.addCircle(x, z, r),
+      tree: (x, z, palm) => {
+        const r = rng.next();
+        const f = r < palm ? 2 + (rng.chance(0.5) ? 0 : 1) : r < 0.85 ? (rng.chance(0.5) ? 0 : 1) : 4;
+        this.trees.push({ x, z, f });
+        this.addCircle(x, z, 0.8);
+        this.casters.push({ x, z, w: 2.4, d: 2.4, h: 7 });
+      },
+      bush: (x, z) => this.bushes.push({ x, z }),
+      caster: (x, z, w, d, h) => this.casters.push({ x, z, w, d, h }),
+      building: (a, b, c, d, h) => this.buildings.push({ x0: a, z0: b, x1: c, z1: d, h }),
+      park: (x, z, yaw) => this.lotSpots.push({ x, z, yaw }),
+      lot: (x, z, yaw) => this.lotSpots.push({ x, z, yaw }),
+    };
+    const r = { x0, z0, x1, z1 };
+    void bi; void bj;
+    if (type === Blk.Houses) genHouses(ctx, r);
+    else if (type === Blk.Trailer) genTrailers(ctx, r);
+    else if (type === Blk.Commercial) genCommercial(ctx, r);
+    else if (type === Blk.Gas) genGas(ctx, r);
+    else if (type === Blk.Marina) genMarina(ctx, r);
+    else genBeach(ctx, r);
   }
 
   private addTree(x: number, z: number, rng: Rng): void {
@@ -534,8 +589,8 @@ export class City {
   }
 
   private genBuildings(m: MeshBuilder, rng: Rng, bi: number, bj: number, x0: number, z0: number, x1: number, z1: number): void {
-    const dist = Math.max(Math.abs(bi - 3), Math.abs(bj - 3));
-    const base = 6 + (3 - dist) * 1.7;
+    const dist = Math.max(Math.abs(bi - 5), Math.abs(bj - 3.5)) * 0.9;
+    const base = 6 + Math.max(0, 3 - dist) * 1.7;
     const layout = rng.int(4);
     const rects: [number, number, number, number][] = [];
     if (layout === 0) rects.push([x0, z0, x1, z1]);
