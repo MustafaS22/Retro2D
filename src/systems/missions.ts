@@ -1,209 +1,697 @@
 import { VT } from '../entities/vehicleModels';
 import type { Vehicle } from '../entities/vehicle';
 import type { Game } from '../game';
+import { P } from '../config';
 
-export interface Marker {
+export interface Loc {
   x: number;
   z: number;
-  kind: number; // 0 delivery, 1 stunt, 2 takedown, 3 spray
-  color: number;
-  cooldown: number;
-  label: string;
 }
 
-const COLORS = [0xffd84a, 0x4fe8ff, 0xff4f6d, 0xff4fa8];
-const NAMES = ['PIZZA RUSH', 'BIG AIR', 'TAKEDOWN', 'PAY N SPRAY'];
+type Kind = 'enter' | 'goto' | 'wreck' | 'stars' | 'evade' | 'jump' | 'survive';
 
-/** Sandbox objectives: timed delivery, ramp-jump stunt, chase-and-destroy, and a respray shop. */
+interface Step {
+  k: Kind;
+  text: string;
+  loc?: Loc;
+  r?: number;
+  /** enter: vehicle type to get into (-1 any) and whether to spawn one at the hub (or `at`) */
+  veh?: number;
+  spawn?: boolean;
+  at?: Loc;
+  /** goto: must be driving the mission car */
+  car?: boolean;
+  /** goto: time limit in seconds, 0 none, -1 auto from distance */
+  t?: number;
+  targets?: { type: number; color: number }[];
+  n?: number;
+  air?: number;
+}
+
+interface Contact {
+  name: string;
+  color: number;
+  hub: Loc;
+  /** hub intersection + corner signs, used to drop the mission car beside the contact */
+  i: number;
+  j: number;
+  sx: number;
+  sz: number;
+}
+
+export interface MissionDef {
+  id: number;
+  who: number;
+  title: string;
+  blurb: string;
+  req: number[];
+  reward: number;
+  intro: string;
+  outro: string;
+  steps: Step[];
+  /** fail if the mission car drops under this fraction of health */
+  keepHp?: number;
+}
+
+export interface Blip {
+  x: number;
+  z: number;
+  color: number;
+  hub: boolean;
+}
+
+const PINK = 0xff2f73;
+const WHITE = 0xf2f2f6;
+const GREEN = 0x2fa86a;
+const R = (i: number, j: number): Loc => ({ x: i * P, z: j * P });
+
+/** Story missions in five connected chains. Ids are stable (used for save data). */
 export class Missions {
-  readonly markers: Marker[] = [];
-  active = -1;
+  readonly contacts: Contact[] = [];
+  readonly list: MissionDef[] = [];
+  readonly done = new Set<number>();
+  /** hub markers currently shown (one per contact with an available mission) */
+  readonly blips: Blip[] = [];
+  private nBlips = 0;
+  private pool: Blip[] = [];
+
+  /** active mission state */
+  cur: MissionDef | null = null;
+  step = 0;
   timer = 0;
-  destX = 0;
-  destZ = 0;
-  target: Vehicle | null = null;
+  timed = false;
+  private surv = 0;
+  private car: Vehicle | null = null;
+  private targets: Vehicle[] = [];
+  private lockT = 0;
   private sprayT = 0;
-  private reward = 0;
+  private sprayCool = 0;
+  private stepT = 0;
+  waypoint: Loc | null = null;
 
   constructor(private game: Game) {
     const c = game.city;
-    const a = c.corner(1, 2, 1, 1);
-    const b = c.corner(2, 5, -1, 1);
-    const t = c.corner(5, 3, 1, -1);
-    this.markers.push(
-      { x: a.x, z: a.z, kind: 0, color: COLORS[0], cooldown: 0, label: NAMES[0] },
-      { x: b.x, z: b.z, kind: 1, color: COLORS[1], cooldown: 0, label: NAMES[1] },
-      { x: t.x, z: t.z, kind: 2, color: COLORS[2], cooldown: 0, label: NAMES[2] },
-      { x: c.spray.x, z: c.spray.z, kind: 3, color: COLORS[3], cooldown: 0, label: NAMES[3] },
-    );
+    const hub = (i: number, j: number, sx: number, sz: number, name: string, color: number): void => {
+      const p = c.corner(i, j, sx, sz);
+      this.contacts.push({ name, color, hub: p, i, j, sx, sz });
+    };
+    hub(5, 5, -1, -1, 'Brian', 0xffd84a); // 0 pizza fixer, central park
+    hub(3, 4, 1, -1, 'Dot', 0xff7a4a); // 1 diner
+    hub(3, 1, -1, -1, 'Mike', 0x4fe8ff); // 2 marina
+    hub(2, 5, -1, 1, 'Jimmy', 0x9a7aff); // 3 stunt yard
+    hub(5, 2, 1, -1, 'Vince', 0xff4f6d); // 4 lot
+    hub(2, 2, -1, -1, 'Rosa', 0x7dff9a); // 5 houses
+    hub(6, 4, 1, -1, 'Dispatch', 0xffffff); // 6 gas station depot
+    for (let i = 0; i < 16; i++) this.pool.push({ x: 0, z: 0, color: 0, hub: false });
+    const L = this.list;
+    const add = (m: MissionDef): void => void L.push(m);
+    const S = c.stunt;
+    const jumpPad: Loc = { x: (S.landX0 + S.landX1) / 2, z: (S.landZ0 + S.landZ1) / 2 };
+    const spray: Loc = { x: c.spray.x, z: c.spray.z };
+
+    // ---- Brian: pizza guy turned fixer -------------------------------------------------------
+    add({ id: 1, who: 0, title: 'Pizza Rush', blurb: 'Deliver a hot pie across town.', req: [], reward: 400,
+      intro: 'Welcome to the Keys. Hot pizza, cold customers. Take the sedan and floor it.',
+      outro: 'Not bad, kid. Tips are good down here.',
+      steps: [
+        { k: 'enter', text: 'Get in the sedan', veh: VT.Sedan, spawn: true },
+        { k: 'goto', text: 'Deliver the pizza to the green beacon', loc: R(7, 2), r: 7, car: true, t: -1 },
+      ] });
+    add({ id: 2, who: 0, title: 'Cold Delivery', blurb: 'Two stops, one van, no time.', req: [1], reward: 600,
+      intro: 'Dot needs a van load of fish run across town. Two stops. Try not to dent it.',
+      outro: 'Smells awful. Pays great.',
+      keepHp: 0.35,
+      steps: [
+        { k: 'enter', text: 'Get in the van', veh: VT.Van, spawn: true },
+        { k: 'goto', text: 'Collect the crates at the diner', loc: R(4, 3), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Drop them at the trailer park', loc: R(2, 3), r: 7, car: true, t: -1 },
+      ] });
+    add({ id: 3, who: 0, title: 'Pink Slip', blurb: 'A pink sports car owes Brian money.', req: [2], reward: 800,
+      intro: 'Pink sports car. Owes me money. Wreck it and the debt is settled.',
+      outro: 'Ha! Vince is going to love you.',
+      steps: [
+        { k: 'wreck', text: 'Wreck the pink sports car', targets: [{ type: VT.Sport, color: PINK }], t: 100 },
+      ] });
+
+    // ---- Dot: diner owner with enemies ---------------------------------------------------------
+    add({ id: 4, who: 1, title: 'Order Up', blurb: 'Supply run to the marina and back.', req: [1], reward: 500,
+      intro: 'Brian says you can drive. Take my pickup down to Mike at the marina, then bring the ice back.',
+      outro: 'Ice is cold, tip is hot. Keep it up.',
+      steps: [
+        { k: 'enter', text: "Get in Dot's pickup", veh: VT.Pickup, spawn: true },
+        { k: 'goto', text: 'Take the supplies to the marina', loc: R(3, 1), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Bring the ice back to the diner', loc: R(4, 3), r: 7, car: true, t: -1 },
+      ] });
+    add({ id: 5, who: 1, title: 'Health Inspector', blurb: 'An inspector is about to shut Dot down.', req: [4], reward: 650,
+      intro: 'A white sedan, county plates. Inspector. If he reaches the main road I am done. Take him out.',
+      outro: 'Nobody saw anything. Right?',
+      steps: [
+        { k: 'wreck', text: "Wreck the inspector's white sedan", targets: [{ type: VT.Sedan, color: WHITE }], t: 95 },
+      ] });
+    add({ id: 6, who: 1, title: 'Protection Racket', blurb: 'Rival delivery vans are stealing customers.', req: [5], reward: 900,
+      intro: 'Two green vans from Gus Burgers keep taking my customers. Send them a message.',
+      outro: 'Gus Burgers is out of the van business.',
+      steps: [
+        { k: 'wreck', text: 'Wreck both green Gus Burgers vans', targets: [{ type: VT.Van, color: GREEN }, { type: VT.Van, color: GREEN }], t: 140 },
+      ] });
+
+    // ---- Mike: marina and smuggling ------------------------------------------------------------
+    add({ id: 7, who: 2, title: 'Boat Parts', blurb: 'Pick up parts at the trailer park.', req: [4], reward: 700,
+      intro: 'Dot says you are solid. I need engine parts from the trailer park. Do not ask what they were for.',
+      outro: 'Good. The boat floats. For now.',
+      keepHp: 0.3,
+      steps: [
+        { k: 'enter', text: 'Get in the pickup', veh: VT.Pickup, spawn: true },
+        { k: 'goto', text: 'Collect the parts at the trailer park', loc: R(2, 2), r: 7, car: true, t: -1 },
+        { k: 'goto', text: 'Deliver them to the marina', loc: R(3, 1), r: 7, car: true, t: -1 },
+      ] });
+    add({ id: 8, who: 2, title: 'Night Shipment', blurb: 'Hot cargo, cops on your tail.', req: [7], reward: 1000,
+      intro: 'This crate is hot. Cops will show up. Run it to the south marina and do not stop.',
+      outro: 'Never seen you. Never will.',
+      keepHp: 0.2,
+      steps: [
+        { k: 'enter', text: 'Get in the pickup', veh: VT.Pickup, spawn: true },
+        { k: 'stars', text: 'Grab the crate', n: 2 },
+        { k: 'goto', text: 'Run the crate to the south marina', loc: R(6, 8), r: 8, car: true, t: -1 },
+      ] });
+    add({ id: 9, who: 2, title: 'Dock Dash', blurb: 'Checkpoint time trial around the harbour.', req: [7], reward: 900,
+      intro: 'Ten grand rides on a race I cannot lose. Show me your lap through the harbour checkpoints.',
+      outro: 'Fast. Very fast. I like that.',
+      steps: [
+        { k: 'enter', text: 'Get in the sport car', veh: VT.Sport, spawn: true },
+        { k: 'goto', text: 'Checkpoint 1', loc: R(5, 1), r: 8, car: true, t: 30 },
+        { k: 'goto', text: 'Checkpoint 2', loc: R(7, 1), r: 8, car: true, t: 22 },
+        { k: 'goto', text: 'Checkpoint 3', loc: R(7, 3), r: 8, car: true, t: 22 },
+        { k: 'goto', text: 'Checkpoint 4', loc: R(5, 3), r: 8, car: true, t: 22 },
+        { k: 'goto', text: 'Finish at the marina', loc: R(3, 1), r: 8, car: true, t: 30 },
+      ] });
+    add({ id: 10, who: 2, title: 'Sink the Competition', blurb: 'Three rival crews, three wrecks.', req: [8, 9], reward: 1300,
+      intro: 'A taxi, a pickup and a van, all rival crews. Wreck every one before they warn the others.',
+      outro: 'The harbour is mine. Thank you.',
+      steps: [
+        { k: 'wreck', text: 'Wreck all three rival vehicles', targets: [{ type: VT.Taxi, color: 0xffd23a }, { type: VT.Pickup, color: 0x3a7ad8 }, { type: VT.Van, color: 0x8a4ad0 }], t: 200 },
+      ] });
+
+    // ---- Jimmy: stunt yard ---------------------------------------------------------------------
+    add({ id: 11, who: 3, title: 'Big Air', blurb: 'Hit the ramp, stick the landing.', req: [], reward: 650,
+      intro: 'You see that ramp? Take the sport car and clear the gap. Hit it fast.',
+      outro: 'Sweet air! Do it again, but higher.',
+      steps: [
+        { k: 'enter', text: 'Get in the sport car', veh: VT.Sport, spawn: true },
+        { k: 'jump', text: 'Jump the gap and land on the green pad', loc: jumpPad, air: 0.4, t: 110 },
+      ] });
+    add({ id: 12, who: 3, title: 'Double Down', blurb: 'A longer flight this time.', req: [11], reward: 900,
+      intro: 'Easy mode is over. I want a full second of air. Hit it faster.',
+      outro: 'That is the one for the highlight reel.',
+      steps: [
+        { k: 'enter', text: 'Get in the sport car', veh: VT.Sport, spawn: true },
+        { k: 'jump', text: 'Land after at least one second of air', loc: jumpPad, air: 0.95, t: 150 },
+      ] });
+    add({ id: 13, who: 3, title: 'Beach Run', blurb: 'Time trial along the north shore road.', req: [11], reward: 1000,
+      intro: 'North shore road, end to end. Beat the clock in the sport car. Tourists will be in the way.',
+      outro: 'You are the fastest thing on this coast.',
+      steps: [
+        { k: 'enter', text: 'Get in the sport car', veh: VT.Sport, spawn: true },
+        { k: 'goto', text: 'Race to the north road', loc: R(2, 0), r: 9, car: true, t: -1 },
+        { k: 'goto', text: 'Run east along the beach', loc: R(5, 0), r: 9, car: true, t: 20 },
+        { k: 'goto', text: 'Keep going', loc: R(8, 0), r: 9, car: true, t: 20 },
+        { k: 'goto', text: 'Finish at the corner', loc: R(8, 2), r: 9, car: true, t: 18 },
+      ] });
+
+    // ---- Vince: the real crimes ----------------------------------------------------------------
+    add({ id: 14, who: 4, title: 'Hot Wheels', blurb: 'Steal a sports car for Vince.', req: [3], reward: 800,
+      intro: 'Brian vouches for you. Good. There is a sport car out by the stunt yard. Borrow it for me.',
+      outro: 'Clean work. The buyer is happy.',
+      steps: [
+        { k: 'enter', text: 'Steal the sport car by the stunt yard', veh: VT.Sport, spawn: true, at: { x: 1.5 * P + 4, z: 5 * P - 3 } },
+        { k: 'stars', text: 'Cops noticed', n: 1 },
+        { k: 'goto', text: "Bring it to Vince's lot", loc: R(5, 2), r: 8, car: true, t: -1 },
+      ] });
+    add({ id: 15, who: 4, title: 'Chop Shop', blurb: 'Deliver an undamaged car.', req: [14], reward: 900,
+      intro: 'Buyers pay for clean metal. Bring me this sedan, and do not scratch it.',
+      outro: 'Not a scratch. You have a future.',
+      keepHp: 0.7,
+      steps: [
+        { k: 'enter', text: 'Get in the sedan', veh: VT.Sedan, spawn: true },
+        { k: 'goto', text: 'Deliver the sedan to the south side garage', loc: R(7, 6), r: 8, car: true, t: -1 },
+      ] });
+    add({ id: 16, who: 4, title: 'Clean Getaway', blurb: 'Lose a three star chase.', req: [14], reward: 1100,
+      intro: 'I need to see you can shake a tail. Three stars. Lose them. Pay n Spray is your friend.',
+      outro: 'I owe you a drink.',
+      steps: [
+        { k: 'enter', text: 'Get in the sport car', veh: VT.Sport, spawn: true },
+        { k: 'stars', text: 'Make some noise', n: 3 },
+        { k: 'evade', text: 'Lose the cops, or hit the respray shop' },
+      ] });
+    add({ id: 17, who: 4, title: 'Gas Station Job', blurb: 'Rob the station, flee to the marina.', req: [15, 16], reward: 1800,
+      intro: 'Easy cash at the gas station. Get in, take it, run for the south marina.',
+      outro: 'That was loud. That was beautiful.',
+      keepHp: 0.15,
+      steps: [
+        { k: 'enter', text: 'Get in the pickup', veh: VT.Pickup, spawn: true },
+        { k: 'goto', text: 'Pull up at the gas station', loc: R(7, 4), r: 8, car: true, t: -1 },
+        { k: 'stars', text: 'Hold the place up', n: 4 },
+        { k: 'goto', text: 'Run for the south marina', loc: R(6, 8), r: 8, car: true, t: -1 },
+      ] });
+    add({ id: 18, who: 4, title: 'Final Score', blurb: 'The big one. Needs everybody.', req: [17, 10, 6, 13], reward: 5000,
+      intro: 'Dot, Mike and Jimmy all vouch for you. Downtown bank, five stars, then the marina. Everything we built is for this.',
+      outro: 'That is it. You are the Keys now. Kingpin.',
+      keepHp: 0.1,
+      steps: [
+        { k: 'enter', text: 'Get in the van', veh: VT.Van, spawn: true },
+        { k: 'goto', text: 'Drive to the downtown bank', loc: R(5, 3), r: 8, car: true, t: -1 },
+        { k: 'stars', text: 'Crack the vault', n: 5 },
+        { k: 'survive', text: 'Hold out until the getaway boat arrives', n: 20 },
+        { k: 'goto', text: 'Make for the south marina', loc: R(6, 8), r: 8, car: true, t: -1 },
+      ] });
+
+    // ---- Rosa: house flipper -------------------------------------------------------------------
+    add({ id: 19, who: 5, title: 'Open House', blurb: 'Deliver keys to three houses.', req: [], reward: 600,
+      intro: 'I sell houses, you drive. Three sets of keys, three open houses. Be quick.',
+      outro: 'Sold, sold, and sold!',
+      steps: [
+        { k: 'enter', text: 'Get in the sedan', veh: VT.Sedan, spawn: true },
+        { k: 'goto', text: 'Keys for the west bungalow', loc: R(1, 3), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Keys for the east villa', loc: R(7, 3), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Keys for the beach house', loc: R(7, 7), r: 8, car: true, t: -1 },
+      ] });
+    add({ id: 20, who: 5, title: 'Squatters', blurb: 'Clear two pickups out of a listing.', req: [19], reward: 900,
+      intro: 'Squatters in my listings, running a pickup each. Wreck them so they leave.',
+      outro: 'Property values are up already.',
+      steps: [
+        { k: 'wreck', text: 'Wreck both squatter pickups', targets: [{ type: VT.Pickup, color: 0x8a5a3a }, { type: VT.Pickup, color: 0x6a7a8a }], t: 150 },
+      ] });
+
+    // ---- Dispatch: day jobs --------------------------------------------------------------------
+    add({ id: 21, who: 6, title: 'Taxi Fare', blurb: 'Pick up and drop off a passenger.', req: [], reward: 600,
+      intro: 'Taxi 14 is yours tonight. Pick up on the west side, drop at the east end.',
+      outro: 'Five stars from the passenger.',
+      steps: [
+        { k: 'enter', text: 'Get in the taxi', veh: VT.Taxi, spawn: true },
+        { k: 'goto', text: 'Pick up the passenger', loc: R(1, 2), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Drop the passenger at the east end', loc: R(8, 3), r: 8, car: true, t: -1 },
+      ] });
+    add({ id: 22, who: 6, title: 'Garbage Day', blurb: 'Make the three-stop route.', req: [21], reward: 700,
+      intro: 'You did taxis fine. Bin lorry now. Three stops.',
+      outro: 'It smells but it pays.',
+      steps: [
+        { k: 'enter', text: 'Get in the garbage truck', veh: VT.Garbage, spawn: true },
+        { k: 'goto', text: 'Stop 1 on the trailer street', loc: R(3, 2), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 2 downtown', loc: R(5, 4), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 3 by the beach', loc: R(7, 7), r: 8, car: true, t: -1 },
+      ] });
+    add({ id: 23, who: 6, title: 'Bus Route', blurb: 'Hit every stop on the loop.', req: [22], reward: 900,
+      intro: 'Last job on the list. City bus, five stops, mind the passengers.',
+      outro: 'Dispatch employee of the month.',
+      steps: [
+        { k: 'enter', text: 'Get in the bus', veh: VT.Bus, spawn: true },
+        { k: 'goto', text: 'Stop 1', loc: R(6, 6), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 2', loc: R(4, 6), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 3', loc: R(2, 6), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Stop 4', loc: R(2, 4), r: 8, car: true, t: -1 },
+        { k: 'goto', text: 'Back to the depot', loc: R(7, 4), r: 8, car: true, t: -1 },
+      ] });
+    void spray;
+
+    try {
+      const raw = localStorage.getItem('retro2d.done');
+      if (raw) for (const id of JSON.parse(raw) as number[]) this.done.add(id);
+    } catch {
+      /* private mode */
+    }
+  }
+
+  // ------------------------------------------------------------------ queries
+  /** 0 locked, 1 available, 2 done */
+  status(m: MissionDef): number {
+    if (this.done.has(m.id)) return 2;
+    for (const r of m.req) if (!this.done.has(r)) return 0;
+    return 1;
+  }
+  /** first available mission of a contact, or null */
+  nextFor(who: number): MissionDef | null {
+    for (const m of this.list) if (m.who === who && this.status(m) === 1) return m;
+    return null;
+  }
+  get active(): number {
+    return this.cur ? this.cur.id : -1;
+  }
+  reqText(m: MissionDef): string {
+    const names = m.req.filter((r) => !this.done.has(r)).map((r) => this.list.find((x) => x.id === r)!.title);
+    return names.length ? 'Needs: ' + names.join(', ') : '';
   }
 
   reset(): void {
-    this.active = -1;
-    this.target = null;
+    if (this.cur) {
+      this.game.toast('MISSION FAILED');
+      this.finish();
+    }
   }
 
-  private start(kind: number): void {
+  private finish(): void {
+    for (const t of this.targets) t.isTarget = false;
+    this.targets.length = 0;
+    this.cur = null;
+    this.car = null;
+    this.timed = false;
+    this.lockT = 6;
+  }
+
+  private fail(why: string): void {
+    this.game.toast(`MISSION FAILED - ${why}`);
+    this.finish();
+  }
+
+  private pass(): void {
     const g = this.game;
-    if (kind === 1 && g.player.onFoot) {
-      g.toast('GET A CAR FIRST');
-      this.markers[1].cooldown = 2;
+    const m = this.cur!;
+    const first = !this.done.has(m.id);
+    this.done.add(m.id);
+    try {
+      localStorage.setItem('retro2d.done', JSON.stringify([...this.done]));
+    } catch {
+      /* ignore */
+    }
+    const pay = first ? m.reward : Math.floor(m.reward * 0.5);
+    g.addCash(pay);
+    g.player.refillAmmo();
+    g.toast(`MISSION PASSED  +$${pay}`);
+    g.say(this.contacts[m.who].name, m.outro);
+    this.finish();
+    this.lockT = 4;
+    if (this.done.size === this.list.length) setTimeout(() => g.toast('100% - KING OF THE KEYS!'), 3500);
+  }
+
+  // ------------------------------------------------------------------- flow
+  private begin(m: MissionDef): void {
+    this.cur = m;
+    this.step = -1;
+    this.car = null;
+    this.game.say(this.contacts[m.who].name, m.intro);
+    this.game.toast(m.title.toUpperCase());
+    this.nextStep();
+  }
+
+  private nextStep(): void {
+    const g = this.game;
+    const m = this.cur!;
+    this.step++;
+    this.stepT = 0;
+    this.targets.length = 0;
+    if (this.step >= m.steps.length) {
+      this.pass();
       return;
     }
-    this.active = kind;
-    if (kind === 0) {
-      const m = this.markers[0];
-      const dests = [g.city.corner(6, 5, 1, 1), g.city.corner(1, 6, -1, 1), g.city.corner(6, 1, 1, -1), g.city.corner(4, 0, 1, 1)];
-      let best = dests[0];
-      let bd = 0;
-      for (const d of dests) {
-        const dist = Math.hypot(d.x - m.x, d.z - m.z);
-        if (dist > bd) {
-          bd = dist;
-          best = d;
-        }
+    const s = m.steps[this.step];
+    this.timed = false;
+    if (s.k === 'enter' && s.spawn) {
+      const c = this.contacts[m.who];
+      let x: number, z: number, yaw: number;
+      if (s.at) {
+        x = s.at.x;
+        z = s.at.z;
+        yaw = 0;
+      } else {
+        x = c.i * P + c.sx * 15;
+        z = c.j * P + c.sz * 2.7;
+        yaw = c.sx > 0 ? Math.PI / 2 : -Math.PI / 2;
       }
-      this.destX = best.x;
-      this.destZ = best.z;
-      this.timer = bd / 8.5 + 28;
-      this.reward = 400;
-      g.toast('DELIVER THE PIZZA!');
-      g.say('Brian', 'Hot pizza, cold customers. Floor it before it gets soggy.');
-    } else if (kind === 1) {
-      this.timer = 110;
-      this.reward = 650;
-      g.toast('JUMP THE GAP!');
-      g.say('Brian', 'Ramp is out past the keys. Hit it fast and stick the landing.');
-    } else if (kind === 2) {
-      const v = g.vehicles.spawnTraffic(55, 150, false, VT.Sport);
-      if (!v) {
-        this.active = -1;
-        this.markers[2].cooldown = 3;
-        g.toast('NO TARGET FOUND');
+      const v = g.vehicles.spawn(s.veh ?? VT.Sedan, x, z, yaw);
+      if (v) {
+        v.hp = v.maxHp;
+        this.car = v;
+        v.isTarget = false;
+      }
+    }
+    if (s.k === 'goto') {
+      if (s.t === -1) {
+        const d = Math.hypot(s.loc!.x - g.px, s.loc!.z - g.pz);
+        this.timer = d / 11 + 22;
+        this.timed = true;
+      } else if (s.t && s.t > 0) {
+        this.timer = s.t;
+        this.timed = true;
+      }
+    } else if (s.k === 'wreck') {
+      let any = false;
+      for (const t of s.targets!) {
+        const v = g.vehicles.spawnTraffic(55, 150, false, t.type);
+        if (!v) continue;
+        any = true;
+        v.isTarget = true;
+        v.cr = ((t.color >> 16) & 255) / 255;
+        v.cg = ((t.color >> 8) & 255) / 255;
+        v.cb = (t.color & 255) / 255;
+        v.hp = v.maxHp = 150;
+        v.cruise = 22;
+        this.targets.push(v);
+      }
+      if (!any) {
+        this.fail('no target found');
         return;
       }
-      v.isTarget = true;
-      v.cr = 1;
-      v.cg = 0.1;
-      v.cb = 0.45;
-      v.hp = v.maxHp = 150;
-      v.cruise = 25;
-      this.target = v;
-      this.timer = 90;
-      this.reward = 800;
-      g.toast('DESTROY THE PINK SPORTS CAR!');
-      g.say('Brian', 'Pink sports car. Owes me money. Make it a wreck.');
+      this.timer = s.t ?? 120;
+      this.timed = true;
+    } else if (s.k === 'jump') {
+      this.timer = s.t ?? 120;
+      this.timed = true;
+    } else if (s.k === 'stars') {
+      const need = s.n ?? 1;
+      if (g.police.heat < need - 0.2) g.police.crime(need - 0.2 - g.police.heat, g.px, g.pz);
+      // instant step: advance next frame so the wanted toast shows
+    } else if (s.k === 'evade') {
+    } else if (s.k === 'survive') {
+      this.surv = s.n ?? 15;
     }
-  }
-
-  private end(success: boolean): void {
-    const g = this.game;
-    const kind = this.active;
-    if (success) {
-      const bonus = kind === 0 ? Math.floor(this.timer * 6) : 0;
-      g.addCash(this.reward + bonus);
-      g.toast(`MISSION PASSED  +$${this.reward + bonus}`);
-      g.player.refillAmmo();
-    } else g.toast('MISSION FAILED');
-    if (kind >= 0) this.markers[kind].cooldown = success ? 25 : 8;
-    if (this.target) this.target.isTarget = false;
-    this.target = null;
-    this.active = -1;
   }
 
   /** called when any vehicle touches down */
   onLanded(v: Vehicle): void {
-    if (this.active !== 1 || v !== this.game.playerVeh) return;
-    const s = this.game.city.stunt;
-    if (v.lastAir > 0.4 && v.x > s.landX0 && v.x < s.landX1 && v.z > s.landZ0 && v.z < s.landZ1) {
-      this.reward = 650 + Math.floor(v.lastAir * 400);
-      this.end(true);
-    }
+    const m = this.cur;
+    if (!m || v !== this.game.playerVeh) return;
+    const s = m.steps[this.step];
+    if (s.k !== 'jump') return;
+    const st = this.game.city.stunt;
+    if (v.lastAir >= (s.air ?? 0.4) && v.x > st.landX0 && v.x < st.landX1 && v.z > st.landZ0 && v.z < st.landZ1) this.nextStep();
+    else if (v.lastAir > 0.3) this.game.toast(v.lastAir < (s.air ?? 0.4) ? 'MORE AIR!' : 'MISSED THE PAD');
   }
 
   update(dt: number): void {
     const g = this.game;
-    for (let i = 0; i < this.markers.length; i++) if (this.markers[i].cooldown > 0) this.markers[i].cooldown -= dt;
+    if (this.lockT > 0) this.lockT -= dt;
+    if (this.sprayCool > 0) this.sprayCool -= dt;
+    this.updateSpray(dt);
+    if (this.waypoint && Math.hypot(this.waypoint.x - this.game.px, this.waypoint.z - this.game.pz) < 9) this.waypoint = null;
+    if (g.player.dead) {
+      this.updateBlips();
+      return;
+    }
     const px = g.px;
     const pz = g.pz;
-    if (this.active < 0) {
-      for (let mi = 0; mi < this.markers.length; mi++) {
-        const m = this.markers[mi];
-        if (m.cooldown > 0) continue;
-        const d = Math.hypot(m.x - px, m.z - pz);
-        if (m.kind === 3) {
-          if (d < 4.5 && !g.player.onFoot && g.playerVeh) {
-            this.sprayT += dt;
-            if (this.sprayT > 1.3) {
-              this.sprayT = 0;
-              if (g.cash < 80) {
-                g.toast('NEED $80 FOR A RESPRAY');
-                m.cooldown = 4;
-              } else {
-                g.addCash(-80);
-                const v = g.playerVeh;
-                const paints = [0xd8453a, 0x3a7ad8, 0xe8e8f0, 0x2a2a38, 0x2fa86a, 0xe0b030, 0x8a4ad0];
-                const c = paints[Math.floor(Math.random() * paints.length)];
-                v.cr = ((c >> 16) & 255) / 255;
-                v.cg = ((c >> 8) & 255) / 255;
-                v.cb = (c & 255) / 255;
-                v.hp = v.maxHp;
-                v.burning = false;
-                g.police.reset();
-                g.toast('FRESH PAINT - HEAT CLEARED');
-                m.cooldown = 8;
-              }
-            }
-          } else this.sprayT = 0;
-        } else if (d < 3.4) this.start(m.kind);
+    const driving = !g.player.onFoot && !!g.playerVeh;
+
+    if (!this.cur) {
+      if (this.lockT <= 0) {
+        for (let ci = 0; ci < this.contacts.length; ci++) {
+          const c = this.contacts[ci];
+          const m = this.nextFor(ci);
+          if (!m) continue;
+          if (Math.hypot(c.hub.x - px, c.hub.z - pz) < 3.6) {
+            this.begin(m);
+            break;
+          }
+        }
       }
+      this.updateBlips();
       return;
     }
-    this.timer -= dt;
-    if (this.timer <= 0) {
-      this.end(false);
+
+    const m = this.cur;
+    const s = m.steps[this.step];
+    this.stepT += dt;
+
+    if (this.timed) {
+      this.timer -= dt;
+      if (this.timer <= 0) {
+        this.fail('out of time');
+        this.updateBlips();
+        return;
+      }
+    }
+    if (this.car && (this.car.wreck || !this.car.active) && s.k !== 'wreck' && s.k !== 'enter') {
+      this.fail(this.car.wreck ? 'vehicle destroyed' : 'vehicle lost');
+      this.updateBlips();
       return;
     }
-    if (this.active === 0) {
-      if (Math.hypot(this.destX - px, this.destZ - pz) < 4.2) this.end(true);
-    } else if (this.active === 2) {
-      const t = this.target;
-      if (!t || !t.active) this.end(false);
-      else if (t.wreck) {
-        g.police.crime(0.5, t.x, t.z);
-        this.end(true);
-      } else if (Math.hypot(t.x - px, t.z - pz) > 230) this.end(false);
+    if (m.keepHp && this.car && this.step > 0 && this.car.hp < this.car.maxHp * m.keepHp) {
+      this.fail('vehicle too damaged');
+      this.updateBlips();
+      return;
     }
+
+    switch (s.k) {
+      case 'enter': {
+        if (driving) {
+          const v = g.playerVeh!;
+          if (s.veh === undefined || s.veh < 0 || v.type === s.veh || v === this.car) {
+            this.car = v;
+            this.nextStep();
+          }
+        }
+        break;
+      }
+      case 'goto': {
+        const ok = !s.car || (driving && g.playerVeh === this.car);
+        if (ok && Math.hypot(s.loc!.x - px, s.loc!.z - pz) < (s.r ?? 5)) this.nextStep();
+        break;
+      }
+      case 'wreck': {
+        let left = 0;
+        for (const t of this.targets) {
+          if (t.wreck) continue;
+          left++;
+          if (!t.active || Math.hypot(t.x - px, t.z - pz) > 260) {
+            this.fail('target got away');
+            this.updateBlips();
+            return;
+          }
+        }
+        if (left === 0) {
+          g.police.crime(0.5, px, pz);
+          this.nextStep();
+        }
+        break;
+      }
+      case 'stars':
+        if (this.stepT > 1.2) this.nextStep();
+        break;
+      case 'evade':
+        if (g.police.stars === 0) this.nextStep();
+        break;
+      case 'survive': {
+        this.surv -= dt;
+        if (g.police.heat < 3.5 && this.stepT > 2) g.police.crime(0.3, px, pz);
+        if (this.surv <= 0) this.nextStep();
+        break;
+      }
+      default:
+        break;
+    }
+    this.updateBlips();
+  }
+
+  // Pay 'n' Spray stays a standing service at the stunt/lot district
+  private updateSpray(dt: number): void {
+    const g = this.game;
+    const sp = g.city.spray;
+    const d = Math.hypot(sp.x - g.px, sp.z - g.pz);
+    if (d < 4.5 && !g.player.onFoot && g.playerVeh && this.sprayCool <= 0) {
+      this.sprayT += dt;
+      if (this.sprayT > 1.3) {
+        this.sprayT = 0;
+        if (g.cash < 80) {
+          g.toast('NEED $80 FOR A RESPRAY');
+          this.sprayCool = 4;
+        } else {
+          g.addCash(-80);
+          const v = g.playerVeh;
+          const paints = [0xd8453a, 0x3a7ad8, 0xe8e8f0, 0x2a2a38, 0x2fa86a, 0xe0b030, 0x8a4ad0];
+          const c = paints[Math.floor(Math.random() * paints.length)];
+          v.cr = ((c >> 16) & 255) / 255;
+          v.cg = ((c >> 8) & 255) / 255;
+          v.cb = (c & 255) / 255;
+          v.hp = v.maxHp;
+          v.burning = false;
+          g.police.reset();
+          g.toast('FRESH PAINT - HEAT CLEARED');
+          this.sprayCool = 8;
+        }
+      }
+    } else this.sprayT = 0;
+  }
+
+  // ---------------------------------------------------------------- display
+  /** unique key that changes when the objective text needs a redraw */
+  objKey(): number {
+    if (!this.cur) return -1;
+    return this.cur.id * 100000 + this.step * 1000 + (this.timed ? Math.max(0, Math.ceil(this.timer)) : 0) + (this.cur.steps[this.step]?.k === 'survive' ? Math.ceil(this.surv) : 0);
   }
 
   objectiveText(): string {
-    if (this.active < 0) return '';
-    const t = Math.max(0, Math.ceil(this.timer));
-    switch (this.active) {
-      case 0:
-        return `<em>PIZZA RUSH</em> deliver to the green beacon · ${t}s`;
-      case 1:
-        return `<em>BIG AIR</em> hit the ramp fast and land on the far pad · ${t}s`;
-      default:
-        return `<em>TAKEDOWN</em> wreck the pink sports car · ${t}s`;
-    }
+    const m = this.cur;
+    if (!m) return '';
+    const s = m.steps[this.step];
+    if (!s) return '';
+    let t = `<em>${m.title.toUpperCase()}</em> ${s.text}`;
+    if (m.steps.length > 1) t += ` (${this.step + 1}/${m.steps.length})`;
+    if (s.k === 'survive') t += ` · ${Math.max(0, Math.ceil(this.surv))}s`;
+    else if (this.timed) t += ` · ${Math.max(0, Math.ceil(this.timer))}s`;
+    return t;
   }
+
+  private addBlip(x: number, z: number, color: number, hub: boolean): void {
+    if (this.nBlips >= this.pool.length) return;
+    const b = this.pool[this.nBlips++];
+    b.x = x;
+    b.z = z;
+    b.color = color;
+    b.hub = hub;
+  }
+
+  /** rebuild the blip list (hub markers when idle, the current objective when on a mission) */
+  private updateBlips(): void {
+    this.nBlips = 0;
+    const m = this.cur;
+    if (!m) {
+      for (let ci = 0; ci < this.contacts.length; ci++) {
+        if (this.nextFor(ci)) this.addBlip(this.contacts[ci].hub.x, this.contacts[ci].hub.z, this.contacts[ci].color, true);
+      }
+    } else {
+      const s = m.steps[this.step];
+      if (s) {
+        if (s.k === 'goto') this.addBlip(s.loc!.x, s.loc!.z, 0x7dff9a, false);
+        else if (s.k === 'enter' && this.car && !this.car.wreck) this.addBlip(this.car.x, this.car.z, 0xffd84a, false);
+        else if (s.k === 'wreck') {
+          for (const t of this.targets) if (!t.wreck && t.active) this.addBlip(t.x, t.z, 0xff4f6d, false);
+        }
+        else if (s.k === 'jump') {
+          const st = this.game.city.stunt;
+          this.addBlip(st.launchX, st.launchZ, 0x4fe8ff, false);
+          this.addBlip((st.landX0 + st.landX1) / 2, (st.landZ0 + st.landZ1) / 2, 0x7dff9a, false);
+        }
+      }
+    }
+    const sp = this.game.city.spray;
+    this.addBlip(sp.x, sp.z, 0xff4fa8, true);
+    if (this.waypoint) this.addBlip(this.waypoint.x, this.waypoint.z, 0xffffff, false);
+    this.blipCount = this.nBlips;
+  }
+  blipCount = 0;
 
   fillBeams(time: number): void {
     const g = this.game;
-    for (let mi = 0; mi < this.markers.length; mi++) {
-      const m = this.markers[mi];
-      if (m.cooldown > 0) continue;
-      if (this.active >= 0 && m.kind !== 3) continue;
-      g.beams.add(m.x, 0.3, m.z, 1.6 + Math.sin(time * 4) * 0.15, 15, m.color);
-      g.glow.add(m.x, 0.32, m.z, 5, 5, 0, ((m.color >> 16) & 255) / 700, ((m.color >> 8) & 255) / 700, (m.color & 255) / 700);
+    for (let i = 0; i < this.nBlips; i++) {
+      const b = this.pool[i];
+      if (b === undefined) continue;
+      const pulse = Math.sin(time * 4) * 0.15;
+      g.beams.add(b.x, 0.3, b.z, 1.6 + pulse, b.hub ? 14 : 17, b.color);
+      g.glow.add(b.x, 0.32, b.z, 5, 5, 0, ((b.color >> 16) & 255) / 700, ((b.color >> 8) & 255) / 700, (b.color & 255) / 700);
     }
-    if (this.active === 0) g.beams.add(this.destX, 0.3, this.destZ, 1.8, 17, 0x7dff9a);
-    if (this.active === 1) {
-      const s = g.city.stunt;
-      g.beams.add(s.launchX, 0.3, s.launchZ, 1.6, 12, 0x4fe8ff);
-      g.beams.add((s.landX0 + s.landX1) / 2, 0.3, (s.landZ0 + s.landZ1) / 2, 1.8, 15, 0x7dff9a);
+    if (this.cur) {
+      const s = this.cur.steps[this.step];
+      if (s?.k === 'wreck') for (const t of this.targets) if (t.active && !t.wreck) g.beams.add(t.x, t.y, t.z, 1.2, 14, 0xff4f6d);
     }
-    if (this.active === 2 && this.target && this.target.active) g.beams.add(this.target.x, this.target.y, this.target.z, 1.2, 14, 0xff4f6d);
+  }
+
+  /** read-only blip access for the minimap / big map */
+  getBlip(i: number): Blip {
+    return this.pool[i];
+  }
+
+  setWaypoint(x: number, z: number): void {
+    this.waypoint = { x, z };
+  }
+  clearWaypoint(): void {
+    this.waypoint = null;
   }
 }

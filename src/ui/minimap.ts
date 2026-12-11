@@ -3,13 +3,14 @@ import { Drv } from '../entities/vehicle';
 import { Blk, type City } from '../world/city';
 import type { Game } from '../game';
 
-const M = 24; // map margin (px == world units, 1:1)
+export const MAP_M = 24;
+const M = MAP_M; // map margin (px == world units, 1:1)
 const S = 112;
 
 /** Rotating square radar. The static layer is pre-rendered once at 1 px per world unit. */
 export class Minimap {
   private ctx: CanvasRenderingContext2D;
-  private map: HTMLCanvasElement;
+  readonly map: HTMLCanvasElement;
   private frame = 0;
 
   constructor(canvas: HTMLCanvasElement, city: City) {
@@ -90,18 +91,10 @@ export class Minimap {
     }
     // mission blips (clamped to the ring)
     const mk = game.missions;
-    for (let mi = 0; mi < mk.markers.length; mi++) {
-      const m = mk.markers[mi];
-      if (m.cooldown > 0) continue;
-      if (mk.active >= 0 && m.kind !== 3) continue;
+    for (let mi = 0; mi < mk.blipCount; mi++) {
+      const m = mk.getBlip(mi);
       this.blip(g, m.x - px, m.z - pz, m.color);
     }
-    if (mk.active === 0) this.blip(g, mk.destX - px, mk.destZ - pz, 0x7dff9a);
-    if (mk.active === 1) {
-      const s = game.city.stunt;
-      this.blip(g, s.launchX - px, s.launchZ - pz, 0x4fe8ff);
-    }
-    if (mk.active === 2 && mk.target) this.blip(g, mk.target.x - px, mk.target.z - pz, 0xff4f6d);
     g.restore();
     // player arrow (screen aligned)
     const a = game.headingScreen();

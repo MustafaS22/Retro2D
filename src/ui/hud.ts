@@ -28,7 +28,7 @@ export class Hud {
       this.stars.appendChild(b);
     }
     if (!document.body.classList.contains('touch')) {
-      this.hint.textContent = 'WASD move/drive · E enter/exit · SPACE handbrake · J/click fire · Q weapon · Z/wheel zoom · M mute';
+      this.hint.textContent = 'WASD move/drive · E enter/exit · SPACE handbrake · J/click fire · Q weapon · Z/wheel zoom · M map · K mute';
     }
   }
 
@@ -102,7 +102,7 @@ export class Hud {
         this.carFill.style.width = `${Math.max(0, (c / 20) * 100)}%`;
       }
     }
-    const okey = g.missions.active < 0 ? -1 : g.missions.active * 1000 + Math.ceil(g.missions.timer);
+    const okey = g.missions.objKey();
     if (okey !== l.okey) {
       l.okey = okey;
       const obj = g.missions.objectiveText();

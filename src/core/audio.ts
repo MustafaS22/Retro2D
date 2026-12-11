@@ -22,7 +22,7 @@ export class GameAudio {
     };
     for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) window.addEventListener(ev, start, { passive: true });
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyM' && !e.repeat) this.setMuted(!this.muted);
+      if (e.code === 'KeyK' && !e.repeat) this.setMuted(!this.muted);
     });
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;

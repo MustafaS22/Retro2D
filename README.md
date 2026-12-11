@@ -119,3 +119,9 @@ Inspired by the *I Remade GTA 6 as a Retro Game* devlog: the town is an island r
 - **Audio:** fully procedural WebAudio (engine, tyre screech, gunshots, explosions, impacts, siren, cash blip, sea wash); starts on first input, M mutes.
 - **Polish:** cleaner post-process (lighter dither, finer colour steps, slight grade + vignette), street trees on downtown sidewalks.
 - Not replicated: curved roads (the traffic/collision engine is grid-based) and the video's own art assets.
+
+## Story missions and the big map
+
+23 missions across seven contacts (Brian, Dot, Mike, Jimmy, Vince, Rosa, Dispatch). Walk into a coloured beam at a contact's corner to start; the next unlocked mission of each contact shows on the minimap. Missions chain through prerequisites (e.g. *Final Score* needs *Gas Station Job*, *Sink the Competition*, *Protection Racket* and *Beach Run*). Step types: get in a car, drive to a point (timed), wreck targets, raise/lose wanted stars, stunt-jump, and survive. Progress is saved in `localStorage`. Pay 'n' Spray stays a standing service.
+
+Click/tap the minimap or press **M** for the fullscreen map (game pauses): hub labels, objective blips, cops, mission log with locked/available/done status, and tap-to-set waypoint. **K** toggles mute.

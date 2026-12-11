@@ -14,6 +14,7 @@ import { PoliceManager } from './systems/police';
 import { VehicleManager } from './systems/vehicles';
 import { Hud } from './ui/hud';
 import { Minimap } from './ui/minimap';
+import { BigMap } from './ui/bigmap';
 import { clamp, rand } from './util/math';
 import { City, Probe } from './world/city';
 import { WeaponWheel } from './ui/wheel';
@@ -80,6 +81,7 @@ export class Game {
   readonly tlights: TrafficLights;
   readonly hud: Hud;
   readonly minimap: Minimap;
+  readonly bigmap: BigMap;
   readonly vehicles: VehicleManager;
   readonly peds: PedManager;
   readonly police: PoliceManager;
@@ -174,6 +176,7 @@ export class Game {
       () => this.input.triggerSwap(),
     );
     this.minimap = new Minimap(document.getElementById('minimap') as HTMLCanvasElement, this.city);
+    this.bigmap = new BigMap(this, document.getElementById('minimap') as HTMLCanvasElement);
 
     const q = new URLSearchParams(location.search);
     const t = q.get('time');
@@ -251,7 +254,7 @@ export class Game {
       this.audio.update(!!pv && !this.player.dead, pv ? pv.vF : 0, pv ? Math.max(0, pv.throttle ?? 0) : 0, this.skid, this.police.stars, this.time);
       this.skid = 0;
     }
-    let dt = this.wheel.open ? dtReal * 0.18 : dtReal;
+    let dt = this.bigmap.open ? 0 : this.wheel.open ? dtReal * 0.18 : dtReal;
     if (this.hitStopT > 0) {
       this.hitStopT -= dt;
       dt *= 0.08;
@@ -717,6 +720,7 @@ export class Game {
     this.sprites.end();
 
     this.minimap.draw(this);
+    this.bigmap.tick();
     r.render();
   }
 }
