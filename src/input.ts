@@ -33,6 +33,11 @@ export class Input {
   private mb = 0;
   private gp: boolean[] = [];
   onGesture: () => void = () => {};
+  /** true while the game, not a menu, should own the mouse */
+  capture: () => boolean = () => false;
+  /** the browser said no to a locked mouse: steer with the free cursor instead */
+  private refused = false;
+  private retry = 0;
 
   constructor(private el: HTMLElement) {
     addEventListener('keydown', (e) => {
@@ -47,18 +52,28 @@ export class Input {
       if (/^Digit[1-7]$/.test(e.code)) this.slot = +e.code[5] - 1;
       if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
       this.onGesture();
+      if (e.code !== 'Escape' && this.capture()) this.lock();
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));
     addEventListener('blur', () => { this.down.clear(); this.mb = 0; });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    addEventListener('mousedown', (e) => { if (this.touch) return; this.mb |= 1 << e.button; this.px = e.clientX; this.py = e.clientY; if (e.button === 0) this.click = true; this.pad = false; this.onGesture(); });
+    addEventListener('mousedown', (e) => {
+      if (this.touch) return;
+      this.pad = false;
+      // ask inside the click itself, some browsers refuse later; the click that takes the mouse does not shoot
+      if (this.capture() && !this.locked) { this.lock(); if (!this.refused) { this.onGesture(); return; } }
+      this.mb |= 1 << e.button; this.px = e.clientX; this.py = e.clientY; if (e.button === 0) this.click = true; this.onGesture();
+    });
     addEventListener('mouseup', (e) => { this.mb &= ~(1 << e.button); });
     addEventListener('mousemove', (e) => {
       if (this.locked) { if (Math.abs(e.movementX) < 400 && Math.abs(e.movementY) < 400) { this.lookX += e.movementX; this.lookY += e.movementY; } }
-      else { this.px = e.clientX; this.py = e.clientY; if (this.mb & 1) { this.lookX += e.movementX; this.lookY += e.movementY; } }
+      else { this.px = e.clientX; this.py = e.clientY; if (this.capture()) { this.lookX += e.movementX; this.lookY += e.movementY; } }
     });
+    document.documentElement.addEventListener('mouseleave', () => { this.px = this.py = -1; });
     addEventListener('wheel', (e) => { this.wheel += Math.sign(e.deltaY); }, { passive: true });
-    document.addEventListener('pointerlockchange', () => { const was = this.locked; this.locked = document.pointerLockElement === el; if (was && !this.locked) this.hits.add('pause'); });
+    document.addEventListener('pointerlockchange', () => { const was = this.locked; this.locked = document.pointerLockElement === el; if (this.locked) this.refused = false; if (was && !this.locked) this.hits.add('pause'); });
+    // older Safari reports a refusal only through this event
+    document.addEventListener('pointerlockerror', () => { this.refused = true; });
     el.addEventListener('touchstart', (e) => {
       e.preventDefault();
       this.touch = true;
@@ -86,14 +101,24 @@ export class Input {
     return BTNS.find((b) => (b.id !== 'job' || this.canJob) && (b.car === undefined && b.foot === undefined ? true : this.inCar ? b.car : b.foot) && Math.hypot(x - (innerWidth - b.x), y - (b.y < 0 ? -b.y : innerHeight - b.y)) < b.r * 1.15);
   }
   lock(): void {
-    if (this.touch || this.pad || this.locked) return;
-    try { const p = this.el.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => {}); } catch { /* embedded pages may refuse */ }
+    if (this.touch || this.locked) return;
+    const no = (): void => {
+      this.refused = true;
+      // browsers also refuse for about a second after Escape, so ask once more
+      clearTimeout(this.retry);
+      this.retry = window.setTimeout(() => { if (this.capture() && !this.locked) try { (this.el.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* still refused */ } }, 1400);
+    };
+    try { (this.el.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(no); } catch { no(); }
   }
   unlock(): void { if (this.locked) { this.locked = false; document.exitPointerLock(); } }
   hit(a: Act): boolean { const h = this.hits.has(a); this.hits.delete(a); return h; }
   clear(): void { this.hits.clear(); this.click = false; this.slot = -1; this.wheel = 0; this.lookX = this.lookY = 0; }
 
   poll(dt: number): void {
+    const own = this.capture() && !this.touch;
+    document.documentElement.style.cursor = own ? 'none' : '';
+    // a free cursor runs out of window, so keep turning while it rests against a side
+    if (own && this.refused && !this.locked && this.px >= 0) { const e = innerWidth * 0.06, s = this.px < e ? this.px / e - 1 : this.px > innerWidth - e ? 1 - (innerWidth - this.px) / e : 0; this.lookX += s * 1100 * dt; }
     const d = this.down, k = (a: string, b?: string): number => (d.has(a) || (b && d.has(b)) ? 1 : 0), t = new Set(this.held.values());
     this.mx = k('KeyD', this.inCar ? 'ArrowRight' : undefined) - k('KeyA', this.inCar ? 'ArrowLeft' : undefined);
     this.my = k('KeyW', this.inCar ? 'ArrowUp' : undefined) - k('KeyS', this.inCar ? 'ArrowDown' : undefined);

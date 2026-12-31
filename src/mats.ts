@@ -17,6 +17,7 @@ export const U = {
   uGlow: { value: new THREE.Color() },
   uFog: { value: 0.002 },
   uCam: { value: new THREE.Vector3() },
+  uBones: { value: null as THREE.DataTexture | null },
   uLP: { value: Array.from({ length: MAXL }, () => new THREE.Vector4()) },
   uLC: { value: Array.from({ length: MAXL }, () => new THREE.Vector4()) },
   uLD: { value: Array.from({ length: MAXL }, () => new THREE.Vector3()) },
@@ -66,6 +67,20 @@ export interface MatOpt {
   sway?: boolean;
   /** people and cars: outlined and lifted off the background in post */
   actor?: boolean;
+  /** people: vertices follow two bones read from a texture row per person, colours come from the same row */
+  skin?: boolean;
+}
+
+const SKIN_GLSL = /* glsl */ `
+attribute vec4 aBone; attribute float iRow; uniform highp sampler2D uBones;
+vec4 btx(int x){ return texelFetch(uBones, ivec2(x, int(iRow + 0.5)), 0); }
+vec3 bmul(float b, vec4 p){ int i = int(b + 0.5) * 3; return vec3(dot(btx(i), p), dot(btx(i + 1), p), dot(btx(i + 2), p)); }
+vec3 skinned(vec4 p){ vec3 a = bmul(aBone.x, p); return aBone.z > 0.999 ? a : mix(bmul(aBone.y, p), a, aBone.z); }`;
+/** shadow pass for skinned people */
+export function skinDepth(): THREE.MeshDepthMaterial {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.onBeforeCompile = (s): void => { s.uniforms.uBones = U.uBones; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + SKIN_GLSL).replace('#include <begin_vertex>', 'vec3 transformed = skinned(vec4(position, 1.0));').replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z -= 0.0010; // thin legs: undo the constant bias so shadows meet the shoes'); };
+  return m;
 }
 
 export function worldMat(o: MatOpt = {}): THREE.MeshStandardMaterial {
@@ -74,10 +89,13 @@ export function worldMat(o: MatOpt = {}): THREE.MeshStandardMaterial {
     Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-attribute float aLayer; attribute float aEx; varying float vLayer; varying float vEx; varying vec2 vT; varying vec3 vWP; uniform float uTime;
+${o.skin ? SKIN_GLSL + '\nvarying vec3 vRest; varying vec4 vAcc; varying float vSkin;' : 'attribute float aLayer; attribute float aEx;'} varying float vLayer; varying float vEx; varying vec2 vT; varying vec3 vWP; uniform float uTime;
 ${o.car ? 'attribute vec3 iPaint; attribute vec4 iState; varying vec3 vPaint; varying vec4 vState;' : ''}`)
+      .replace('#include <beginnormal_vertex>', o.skin ? 'vec3 objectNormal = normalize(skinned(vec4(normal, 0.0)));' : '#include <beginnormal_vertex>')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-vLayer = aLayer; vEx = aEx; vT = uv;
+${o.skin ? `transformed = skinned(vec4(position, 1.0)); vLayer = ${T.white}.0; vEx = 0.0; vT = vec2(0.37); vRest = position; vAcc = btx(47); vSkin = abs(aBone.w) < 0.1 ? 1.0 : 0.0;
+if (abs(aBone.w - 1.0) > 0.1) vAcc.w = 0.0;
+if (aBone.w > -0.5) vColor.rgb *= btx(45 + int(aBone.w + 0.5)).rgb;` : 'vLayer = aLayer; vEx = aEx; vT = uv;'}
 ${o.car ? 'vPaint = iPaint; vState = iState;' : ''}
 ${o.sway ? `{ vec3 ip = vec3(0.0);
 #ifdef USE_INSTANCING
@@ -95,7 +113,7 @@ vWP = (modelMatrix * wq).xyz; }`);
 precision highp sampler2DArray;
 uniform sampler2DArray uTiles; uniform vec4 uTP[${TILE_PARAMS.length}];
 varying float vLayer; varying float vEx; varying vec2 vT; varying vec3 vWP;
-${o.car ? 'varying vec3 vPaint; varying vec4 vState;' : ''}
+${o.car ? 'varying vec3 vPaint; varying vec4 vState;' : ''}${o.skin ? 'varying vec3 vRest; varying vec4 vAcc; varying float vSkin;' : ''}
 float gRef = 0.0; vec3 gEm = vec3(0.0); float gRough = 0.9; float gMetal = 0.0;
 ${SKY_GLSL}
 ${LIGHT_GLSL}
@@ -151,6 +169,11 @@ float ln(float d, float w, float f){ return (1.0 - smoothstep(w, w + f, abs(d)))
     else if (vEx < 4.5) gEm += vec3(1.0, 0.03, 0.05) * 9.0 * step(0.5, vState.z) * step(0.5, fract(uTime * 2.6));
     else if (vEx < 5.5) gEm += vec3(0.05, 0.15, 1.0) * 11.0 * step(0.5, vState.z) * step(fract(uTime * 2.6), 0.5);
   } else diffuseColor.rgb *= mix(0.35, 1.0, vState.w);` : ''}
+  ${o.skin ? `
+  if (vAcc.w > 0.5) {
+    float k = vAcc.w < 1.5 ? smoothstep(0.56, 0.6, vn(vec2(vRest.x + vRest.z * 0.8, vRest.y) * 17.0 + 3.0)) : vAcc.w < 2.5 ? step(0.5, fract(vRest.y * 12.0)) : vAcc.w < 3.5 ? step(0.78, fract(vRest.x * 22.0)) : step(abs(vRest.y - 1.25), 0.045);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vAcc.rgb, k * 0.92);
+  }` : ''}
   vec3 wn = normalize(cross(dFdx(vWP), dFdy(vWP)));
   if (P.z > 0.0 && abs(wn.y) > 0.7) {
     float pud = smoothstep(0.42, 0.62, vn(vWP.xz * 0.16) * 0.7 + vn(vWP.xz * 0.7) * 0.3);
@@ -165,11 +188,11 @@ float ln(float d, float w, float f){ return (1.0 - smoothstep(w, w + f, abs(d)))
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 reflectedLight.directDiffuse += material.diffuseColor * cityLight(vWP, inverseTransformDirection(normal, viewMatrix));`)
       // colour is multiplied inside the road branch, so road data stored in vertex colour never tints it
-      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyFog(gl_FragColor.rgb, vWP); gl_FragColor.a = ' + (o.car || o.actor ? '-1.0' : 'gRef') + ';');
+      .replace('#include <fog_fragment>', (o.skin ? '{ // skin keeps its own warm hue under a blue sky\nconst vec3 LW = vec3(0.2126, 0.7152, 0.0722); vec3 hue = vColor.rgb / max(dot(vColor.rgb, LW), 0.02); gl_FragColor.rgb = mix(gl_FragColor.rgb, hue * dot(gl_FragColor.rgb, LW) * 1.12, vSkin * 0.8); }\n' : '') + 'gl_FragColor.rgb = applyFog(gl_FragColor.rgb, vWP); gl_FragColor.a = ' + (o.car || o.actor ? '-1.0' : 'gRef') + ';');
     // vertex colour must be applied before the tile block, not after
     s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '').replace('{\n  int L', 'diffuseColor.rgb *= vColor.rgb;\n{\n  int L');
   };
-  m.customProgramCacheKey = (): string => `w${o.car ? 1 : 0}${o.sway ? 1 : 0}${o.actor ? 1 : 0}`;
+  m.customProgramCacheKey = (): string => `w${o.car ? 1 : 0}${o.sway ? 1 : 0}${o.actor ? 1 : 0}${o.skin ? 1 : 0}`;
   return m;
 }
 

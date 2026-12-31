@@ -14,7 +14,8 @@ const PAL = `08060f 14101f 221c33 352d4a 4d4566 6d6685 9590a8 bdbacb e2e0e8 ffff
 5a5248 857a6a b0a492 d6ccb8
 4a2a3a 7a4555 a8626e cc8a90 e8b4b0 f8d8d0
 0a2038 123a58 24607c 5090a4 8cc0cc
-2c2c34 44464e 62666e 868a90`.trim().split(/\s+/).map((h) => new THREE.Vector3(parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255));
+2c2c34 44464e 62666e 868a90
+3c1e1a 6c3826 94543a be7a54 dfa07a f3c6a2`.trim().split(/\s+/).map((h) => new THREE.Vector3(parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255));
 
 const VS = 'varying vec2 vU; void main(){ vU = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const DEPTH = /* glsl */ `

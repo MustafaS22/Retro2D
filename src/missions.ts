@@ -1,18 +1,11 @@
 import type { Car, CarType } from './cars';
 import type { Game } from './game';
-import { Human, randomLook, type GunId, type Look } from './people';
+import { CONTACTS, Human, crewLook, randomLook, type GunId } from './people';
 import { clamp, pick, rand } from './util';
 
 type Step = Generator<void, void, void>;
 interface Job { name: string; at: string; who: string; pay: number; look?: number; run: () => Step }
 const PINK = '#ff64ad', GOLD = '#ffe04a', CYAN = '#4fe6dc', GREEN = '#7cc650', RED = '#e8483a';
-const v3 = (n: number): [number, number, number] => [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255].map((v) => v * v) as [number, number, number];
-/** the three job givers always look the same */
-const CONTACT: Record<string, Look> = {
-  ROSA: { skin: v3(0xc08860), hair: v3(0x3a1420), shirt: v3(0xe8385a), pants: v3(0x20202a), shoes: v3(0xf0f0f0), sleeves: false, shorts: false, big: 0.97, hairStyle: 2 },
-  WRENCH: { skin: v3(0x8a5a3a), hair: v3(0x1a1210), shirt: v3(0x3a5a9a), pants: v3(0x2a3a6a), shoes: v3(0x1c1c20), hat: v3(0xe8a020), sleeves: true, shorts: false, big: 1.1, hairStyle: 0 },
-  MOJITO: { skin: v3(0xe0b088), hair: v3(0xd8d8d8), shirt: v3(0x40d890), pants: v3(0xf0ece0), shoes: v3(0xc03040), sleeves: false, shorts: true, big: 1.05, hairStyle: 1 },
-};
 const hex = (c: string): number => parseInt(c.slice(1), 16);
 
 /** story jobs written as generators: each yield waits one tick */
@@ -22,7 +15,7 @@ export class Missions {
   noHeat = false;
   hostile = true;
   private run: Step | null = null;
-  private name = '';
+  name = '';
   private lines: [string, string][] = [];
   private contact: Human | null = null;
   private goal: { x: number; z: number; r: number; label?: string } | null = null;
@@ -112,7 +105,7 @@ export class Missions {
     const at = (k: string): number => Math.hypot(C[k].x - P.x, C[k].z - P.z);
     for (const k of ['guns', 'guns2', 'spray', 'safe', 'cars'] as const) {
       const d = at(k), col = k === 'spray' ? CYAN : k === 'safe' ? GREEN : k === 'cars' ? '#b888ff' : GOLD;
-      if (d < 220) hud.blips.push({ x: C[k].x, z: C[k].z, c: col });
+      if (d < 220) hud.blips.push({ x: C[k].x, z: C[k].z, c: col, i: k === 'spray' ? 'spray' : k === 'safe' ? 'home' : k === 'cars' ? 'car' : 'gun' });
       if (d < 60) g.marks.push({ x: C[k].x, z: C[k].z, r: k === 'spray' ? 2.4 : 1.1, c: hex(col) });
       if (!g.car && d < 2.6 && k !== 'spray') this.promptText = k === 'safe' ? 'F  GO INSIDE' : (k === 'cars' ? 'F  BUY A CAR' : 'F  BUY GUNS');
     }
@@ -152,7 +145,7 @@ export class Missions {
     const j = this.jobs[this.done], p = g.city.places[j.at], d = Math.hypot(p.x - P.x, p.z - P.z);
     g.hud.blips.push({ x: p.x, z: p.z, c: PINK, big: true, label: j.who });
     g.marks.push({ x: p.x, z: p.z, r: 1.2, c: hex(PINK) });
-    if (d < 90 && !this.contact) { const q = g.city.beside(j.at, 2, -1); const h = new Human(q.x, q.z, 0, CONTACT[j.who], 'contact', g.city); h.tag = 'safe'; g.ppl.push(h); this.contact = h; } else if (d > 120 && this.contact) { this.contact.gone = true; this.contact = null; }
+    if (d < 90 && !this.contact) { const q = g.city.beside(j.at, 2, -1); const h = new Human(q.x, q.z, 0, CONTACTS[j.who], 'contact', g.city); h.tag = 'safe'; g.ppl.push(h); this.contact = h; } else if (d > 120 && this.contact) { this.contact.gone = true; this.contact = null; }
     if (d < 3.4 && !g.car) this.promptText = `F  ${j.name}`;
   }
 
@@ -324,7 +317,7 @@ export class Missions {
     g.give('rifle', 150);
     g.player.hp = 100;
     this.noHeat = true;
-    for (const s of [-2.5, 2.5]) { const q = g.city.beside('mojito', s, 0.5), h = new Human(q.x, q.z, 0, { ...randomLook(), vest: [0.02, 0.02, 0.03], shirt: [0.7, 0.05, 0.35] }, 'ally', g.city); h.gun = 'smg'; h.hp = 320; g.ppl.push(h); }
+    for (const s of [-2.5, 2.5]) { const q = g.city.beside('mojito', s, 0.5), h = new Human(q.x, q.z, 0, crewLook(0xd83a8a, 0x24222e), 'ally', g.city); h.gun = 'smg'; h.hp = 320; g.ppl.push(h); }
     const W: GunId[][] = [['bat', 'bat', 'pistol', 'pistol'], ['smg', 'pistol', 'shotgun', 'bat', 'pistol'], ['rifle', 'smg', 'shotgun', 'smg', 'rifle', 'bat']];
     for (let n = 0; n < W.length; n++) {
       g.hud.banner(`WAVE ${n + 1} OF ${W.length}`, '', RED, 2);
@@ -349,7 +342,7 @@ export class Missions {
     const k = this.kerb('safe');
     this.carAt('suv', k.x, k.z, k.yaw).paint = [0.02, 0.02, 0.03];
     g.armor = 100;
-    for (const s of [-1.5, 1.5]) { const h = new Human(g.player.x + s, g.player.z + 1, 0, { ...randomLook(), shirt: [0.03, 0.03, 0.04], pants: [0.03, 0.03, 0.04], vest: [0.3, 0.05, 0.1] }, 'ally', g.city); h.gun = 'smg'; h.hp = 400; g.ppl.push(h); }
+    for (const s of [-1.5, 1.5]) { const h = new Human(g.player.x + s, g.player.z + 1, 0, crewLook(0x2a2834, 0x8a2440), 'ally', g.city); h.gun = 'smg'; h.hp = 400; g.ppl.push(h); }
     yield* this.reach(b.x, b.z, 9, 'DRIVE THE CREW TO THE BANK', undefined);
     if (!this.active) return;
     yield* this.reach(b.x, b.z, 4, 'GET OUT AND ROB THE BANK', 'foot');

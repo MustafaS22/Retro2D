@@ -63,7 +63,7 @@ function face(g: Geo, pts: V3[], hint: V3, l: number, c: Col, uv = 0.25): void {
   }
 }
 
-function body(type: CarType): THREE.BufferGeometry {
+export function body(type: CarType): THREE.BufferGeometry {
   const s = SPEC[type], g = new Geo(), P = 1;
   const { w, belt, clr, z0, z1, r } = s, ar = r + 0.07, by = r;
   g.e = P;

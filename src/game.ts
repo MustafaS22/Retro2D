@@ -76,6 +76,7 @@ export class Game {
     this.pr = new PeopleRenderer(this.pipe.scene);
     this.input = new Input(this.pipe.renderer.domElement);
     this.input.onGesture = () => this.audio.start();
+    this.input.capture = () => this.mode === 'play' && !this.hud.menu;
     const s = this.city.places.start;
     this.player = new Human(s.x, s.z, Math.PI, HERO, 'player', this.city);
     this.player.gun = 'pistol';
@@ -153,7 +154,7 @@ export class Game {
     const go = (cont: boolean) => () => { if (cont) this.restore(); this.start(cont); };
     this.hud.menu = { title: 'MAIN MENU', sel: 0, items: [
       ...(this.hasSave ? [{ label: 'CONTINUE', value: this.peek, act: go(true) }] : []),
-      { label: 'NEW GAME', act: go(false) },
+      { label: 'NEW GAME', act: this.hasSave ? () => { this.hud.menu = { title: 'START OVER?', sub: 'YOUR SAVED GAME WILL BE REPLACED', sel: 0, back: () => this.titleMenu(), items: [{ label: 'KEEP MY SAVE', act: () => this.titleMenu() }, { label: 'START OVER', act: go(false) }] }; } : go(false) },
       { label: 'OPTIONS', act: () => this.optionsMenu(() => this.titleMenu()) },
       { label: 'CONTROLS', act: () => this.controlsMenu(() => this.titleMenu()) },
       { label: 'PLAY OLD VERSION', act: () => { location.href = './classic/'; } },
@@ -186,23 +187,23 @@ export class Game {
     show();
   }
   private optionsMenu(back: () => void): void {
-    const num = (k: 'volume' | 'music' | 'sens', label: string) => ({ label, value: String(OPT[k]), act: (d: number) => { OPT[k] = clamp(OPT[k] + d, k === 'sens' ? 1 : 0, 10); re(); } });
-    const cyc = (k: 'pixels' | 'shake' | 'flash' | 'invert', label: string, v: string[]) => ({ label, value: v[OPT[k]], act: (d: number) => { OPT[k] = (OPT[k] + d + v.length) % v.length; re(); } });
+    const num = (k: 'volume' | 'music' | 'sens', label: string, hint: string) => ({ label, hint, adj: true, bar: OPT[k] / 10, value: String(OPT[k]), act: (d: number) => { OPT[k] = clamp(OPT[k] + d, k === 'sens' ? 1 : 0, 10); re(); } });
+    const cyc = (k: 'pixels' | 'shake' | 'flash' | 'invert', label: string, v: string[], hint: string) => ({ label, hint, adj: true, value: v[OPT[k]], act: (d: number) => { OPT[k] = (OPT[k] + d + v.length) % v.length; re(); } });
     const re = (): void => { this.applyOptions(); show(this.hud.menu?.sel ?? 0); };
-    const show = (sel: number): void => { this.hud.menu = { title: 'OPTIONS', sel, back, items: [num('volume', 'VOLUME'), num('music', 'RADIO'), num('sens', 'LOOK SPEED'), cyc('pixels', 'PIXELS', ['CHUNKY', 'MEDIUM', 'FINE']), cyc('shake', 'SCREEN SHAKE', ['OFF', 'HALF', 'FULL']), cyc('flash', 'FLASHES', ['OFF', 'ON']), cyc('invert', 'INVERT LOOK', ['OFF', 'ON']), { label: 'BACK', act: back }] }; };
+    const show = (sel: number): void => { this.hud.menu = { title: 'OPTIONS', sel, back, items: [num('volume', 'VOLUME', 'Everything you hear. N mutes it at any time.'), num('music', 'RADIO', 'Music level. X changes station while driving.'), num('sens', 'LOOK SPEED', 'How fast the camera turns with the mouse.'), cyc('pixels', 'PIXELS', ['CHUNKY', 'MEDIUM', 'FINE'], 'Size of the pixels the city is drawn with.'), cyc('shake', 'SCREEN SHAKE', ['OFF', 'HALF', 'FULL'], 'Camera kick from crashes and blasts.'), cyc('flash', 'FLASHES', ['OFF', 'ON'], 'Bright full-screen flashes. Turn off if they bother you.'), cyc('invert', 'INVERT LOOK', ['OFF', 'ON'], 'Mouse up looks down.'), { label: 'BACK', act: back }] }; };
     show(0);
   }
   private controlsMenu(back: () => void): void {
-    const r = (label: string, value: string) => ({ label, value, off: false, act: () => {} });
-    this.hud.menu = { title: 'CONTROLS', sel: 11, back, items: [r('MOVE / DRIVE', 'WASD'), r('LOOK', 'MOUSE'), r('SHOOT / AIM', 'L / R MOUSE'), r('SPRINT / NITRO', 'SHIFT'), r('JUMP / DRIFT', 'SPACE'), r('CAR / USE', 'F'), r('WEAPONS', '1-7 OR WHEEL'), r('RELOAD', 'R'), r('RADIO / HORN', 'X / H'), r('MAP / VIEW', 'M / V'), r('TAXI JOBS', 'T'), { label: 'BACK', act: back } as never] };
+    const r = (label: string, ...keys: string[]) => ({ label, keys, act: () => {} });
+    this.hud.menu = { title: 'CONTROLS', sel: 11, back, items: [r('MOVE, DRIVE', 'W', 'A', 'S', 'D'), r('LOOK', 'MOUSE'), r('SHOOT, AIM', 'LEFT', 'RIGHT'), r('SPRINT, NITRO', 'SHIFT'), r('JUMP, DRIFT', 'SPACE'), r('CAR, USE', 'F'), r('WEAPONS', '1-7', 'WHEEL'), r('RELOAD', 'R'), r('RADIO, HORN', 'X', 'H'), r('MAP, VIEW', 'M', 'V'), r('START RACE, TAXI', 'T'), { label: 'BACK', act: back }] };
   }
   shopMenu(): void {
     this.paused = true;
     this.input.unlock();
     const back = (): void => { this.paused = false; this.hud.menu = null; this.input.clear(); this.input.lock(); };
     const buy = (p: number, f: () => void): void => { if (this.cash < p) { this.audio.click(); return; } this.cash -= p; f(); this.audio.cash(); show(this.hud.menu!.sel); };
-    const show = (sel: number): void => { this.hud.menu = { title: 'GUN SHOP', sub: `CASH $${this.cash}`, sel, back, items: [
-      ...ORDER.slice(1).map((id) => { const g = GUNS[id], own = this.owned.has(id), p = own ? Math.round(g.price * 0.2) : g.price, lv = own ? 0 : GUN_LEVEL[id] ?? 0, no = lv > this.career.rank.level; return { label: own && g.clip ? g.name + ' AMMO' : g.name, value: no ? 'LEVEL ' + lv : own && !g.clip ? 'OWNED' : '$' + p, off: no || (own && !g.clip) || this.cash < p, act: () => buy(p, () => this.give(id, g.ammo)) }; }),
+    const show = (sel: number): void => { this.hud.menu = { title: 'GUN SHOP', sub: `CASH $${Math.round(this.cash).toLocaleString('en-US')}`, sel, back, items: [
+      ...ORDER.slice(1).map((id) => { const g = GUNS[id], own = this.owned.has(id), p = own ? Math.round(g.price * 0.2) : g.price, lv = own ? 0 : GUN_LEVEL[id] ?? 0, no = lv > this.career.rank.level; return { label: own && g.clip ? g.name + ' AMMO' : g.name, gun: id, value: no ? 'LEVEL ' + lv : own && !g.clip ? 'OWNED' : '$' + p, off: no || (own && !g.clip) || this.cash < p, act: () => buy(p, () => this.give(id, g.ammo)) }; }),
       { label: 'BODY ARMOR', value: '$400', off: this.armor >= 100 || this.cash < 400, act: () => buy(400, () => { this.armor = 100; }) },
       { label: 'LEAVE', act: back },
     ] }; };
@@ -696,7 +697,6 @@ export class Game {
     if (this.mode === 'play' && !this.hud.menu) {
       if (i.hit('pause')) this.pause();
       if (i.hit('map')) { this.hud.mapOpen = !this.hud.mapOpen; }
-      if (i.click && !i.touch) i.lock();
       i.click = false;
     } else { this.hud.runMenu(); }
     if (i.hit('mute')) { OPT.volume = OPT.volume ? 0 : 8; this.applyOptions(); }

@@ -1,5 +1,6 @@
 import { Car, PAINTS, SPEC, type CarType } from './cars';
 import type { Game } from './game';
+import type { MenuItem } from './hud';
 import type { Human, GunId } from './people';
 import { clamp, pick, rand } from './util';
 
@@ -119,7 +120,7 @@ export class Career {
       this.gain(60);
     }
   }
-  goalLines(): { label: string; value: string }[] { return this.goals.map((q) => { const d = GOALS[q.i]; return { label: d.text, value: `${Math.min(q.n, d.n)}/${d.n}` }; }); }
+  goalLines(): { label: string; value: string; bar: number }[] { return this.goals.map((q) => { const d = GOALS[q.i]; return { label: d.text, value: `${Math.min(q.n, d.n)}/${d.n}`, bar: q.n / d.n }; }); }
   /** share of everything there is to do */
   get complete(): number {
     const g = this.g, medals = Object.values(this.best).reduce((a, b) => a + b.m, 0), most = (7 + RACES.length + RAMPS.length) * 3;
@@ -144,7 +145,7 @@ export class Career {
     g.hud.toast(SPEC[o.type].name.toUpperCase(), 'WAITING AT THE KERB');
   }
   private close = (): void => { const g = this.g; g.paused = false; g.hud.menu = null; g.input.clear(); g.input.lock(); };
-  private open(title: string, items: () => { label: string; value?: string; off?: boolean; act: (d: number) => void }[], sub: () => string, back = this.close, sel = 0): void {
+  private open(title: string, items: () => MenuItem[], sub: () => string, back = this.close, sel = 0): void {
     const g = this.g;
     g.paused = true;
     g.input.unlock();
@@ -156,7 +157,7 @@ export class Career {
   showroom(sel = 0): void {
     const L = this.rank.level;
     this.open('SUNSET MOTORS', () => [
-      ...SHOWROOM.map(([t, p, l], i) => ({ label: SPEC[t].name, value: L < l ? 'LEVEL ' + l : '$' + p.toLocaleString('en-US'), off: L < l || this.g.cash < p, act: () => this.buy(p, () => { const o: Owned = { type: t, paint: (Math.random() * PAINTS.length) | 0, t: [0, 0, 0, 0] }; this.cars.push(o); this.fetch(o, 'cars'); this.track('car'); this.gain(40); this.showroom(i); }) })),
+      ...SHOWROOM.map(([t, p, l], i) => ({ label: SPEC[t].name, car: { type: t }, value: L < l ? 'LEVEL ' + l : '$' + p.toLocaleString('en-US'), off: L < l || this.g.cash < p, act: () => this.buy(p, () => { const o: Owned = { type: t, paint: (Math.random() * PAINTS.length) | 0, t: [0, 0, 0, 0] }; this.cars.push(o); this.fetch(o, 'cars'); this.track('car'); this.gain(40); this.showroom(i); }) })),
       { label: 'LEAVE', act: this.close },
     ], () => this.cash(), undefined, sel);
   }
@@ -165,8 +166,8 @@ export class Career {
     if (!c) return;
     const o = c.own, papers = Math.round((SPEC[c.type].value * 1.5) / 100) * 100;
     const items = o ? () => [
-      { label: 'PAINT $100', value: PAINT_NAMES[o.paint], off: g.cash < 100, act: (d: number) => this.buy(100, () => { o.paint = (o.paint + d + PAINTS.length) % PAINTS.length; this.fit(c, o); this.workshop(0); }) },
-      ...UPGRADE.map((n, i) => { const l = o.t[i], p = TIER[l]; return { label: `${n} ${'I'.repeat(l)}`, value: l > 2 ? 'MAXED' : '$' + p.toLocaleString('en-US'), off: l > 2 || g.cash < p, act: () => this.buy(p, () => { o.t[i]++; this.fit(c, o); this.workshop(i + 1); }) }; }),
+      { label: 'PAINT $100', adj: true, car: { type: c.type, paint: o.paint }, facts: [], value: PAINT_NAMES[o.paint], off: g.cash < 100, act: (d: number) => this.buy(100, () => { o.paint = (o.paint + d + PAINTS.length) % PAINTS.length; this.fit(c, o); this.workshop(0); }) },
+      ...UPGRADE.map((n, i) => { const l = o.t[i], p = TIER[l]; return { label: `${n} ${'I'.repeat(l)}`, car: { type: c.type, paint: o.paint }, facts: UPGRADE.map((u, q): [string, number] => [u, o.t[q] / 3]), value: l > 2 ? 'MAXED' : '$' + p.toLocaleString('en-US'), off: l > 2 || g.cash < p, act: () => this.buy(p, () => { o.t[i]++; this.fit(c, o); this.workshop(i + 1); }) }; }),
       { label: 'LEAVE', act: this.close },
     ] : () => [
       { label: 'BUY THE PAPERS', value: '$' + papers.toLocaleString('en-US'), off: g.cash < papers || c.tag === 'job', act: () => this.buy(papers, () => { const q: Owned = { type: c.type, paint: 3, t: [0, 0, 0, 0] }; this.cars.push(q); this.fit(c, q); g.hud.toast(c.s.name.toUpperCase(), 'IS YOURS NOW'); this.workshop(); }) },
@@ -183,7 +184,7 @@ export class Career {
       { label: 'LEAVE', act: this.close },
     ], () => `REP LEVEL ${r.level}   ${this.complete}% DONE`);
   }
-  private garage(): void { this.open('GARAGE', () => [...this.cars.slice(-10).map((o) => ({ label: SPEC[o.type].name, value: PAINT_NAMES[o.paint], act: () => { this.close(); this.fetch(o, 'safe'); } })), { label: 'BACK', act: () => this.home() }], () => 'PICK A CAR', () => this.home()); }
+  private garage(): void { this.open('GARAGE', () => [...this.cars.slice(-10).map((o) => ({ label: SPEC[o.type].name, car: { type: o.type, paint: o.paint }, value: PAINT_NAMES[o.paint], act: () => { this.close(); this.fetch(o, 'safe'); } })), { label: 'BACK', act: () => this.home() }], () => 'PICK A CAR', () => this.home()); }
   private replays(): void {
     const m = this.g.missions, N = ['-', 'BRONZE', 'SILVER', 'GOLD'];
     this.open('REPLAY A JOB', () => [...m.jobs.slice(0, m.done).map((j, i) => ({ label: j.name, value: N[this.best[j.name]?.m ?? 0], act: () => { this.close(); m.start(i); } })), { label: 'BACK', act: () => this.home() }], () => 'BEAT THE CLOCK FOR GOLD', () => this.home());
@@ -217,7 +218,7 @@ export class Career {
     for (const s of this.spots) {
       const col = s.race ? CYAN : RED, d = Math.hypot(s.x - g.focus.x, s.z - g.focus.z);
       if (g.missions.active) continue;
-      if (d < 240 || g.hud.mapOpen) g.hud.blips.push({ x: s.x, z: s.z, c: col });
+      if (d < 240 || g.hud.mapOpen) g.hud.blips.push({ x: s.x, z: s.z, c: col, i: s.race ? 'flag' : 'skull' });
       if (d < 90) g.marks.push({ x: s.x, z: s.z, r: 1.4, c: s.race ? 0x4fe6dc : 0xe8483a });
     }
   }

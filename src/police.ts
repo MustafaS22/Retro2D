@@ -3,7 +3,7 @@ import type { Car } from './cars';
 import type { Game } from './game';
 import { Geo, hex } from './geo';
 import { U, worldMat } from './mats';
-import { COP, Human, SWAT } from './people';
+import { copLook, Human, SWAT } from './people';
 import { T } from './tiles';
 import { Traffic } from './traffic';
 import { clamp, damp, rand, wrap } from './util';
@@ -92,7 +92,7 @@ export class Police {
   }
 
   private officer(x: number, z: number, swat: boolean): Human {
-    const g = this.g, h = g.crowd.add(new Human(x, z, 0, swat ? SWAT : COP, 'cop', g.city));
+    const g = this.g, h = g.crowd.add(new Human(x, z, 0, swat ? SWAT : copLook(), 'cop', g.city));
     h.hp = swat ? 170 : 100;
     h.gun = swat ? (Math.random() < 0.5 ? 'rifle' : 'smg') : this.stars >= 3 && Math.random() < 0.35 ? 'shotgun' : 'pistol';
     h.cash = 0;
