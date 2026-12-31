@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { Audio } from './audio';
 import { Car, CarRenderer, collideCars } from './cars';
-import { City, PIER_Z, XS, ZS, type Breakable } from './city';
+import { City, PIER_Z, type Breakable } from './city';
+import { Career, GUN_LEVEL } from './career';
+import { coast } from './roads';
 import { Combat, GUNS, ORDER } from './combat';
 import { Crowd } from './crowd';
 import { FX } from './fx';
@@ -27,7 +29,7 @@ const SAVE = 'retro-city-3d';
 
 export class Game {
   readonly pipe: Pipeline; readonly city: City; readonly sky: Sky; readonly fx: FX; readonly input: Input; readonly audio = new Audio(); readonly hud: Hud;
-  readonly traffic: Traffic; readonly crowd: Crowd; readonly police: Police; readonly combat: Combat; readonly missions: Missions;
+  readonly traffic: Traffic; readonly crowd: Crowd; readonly police: Police; readonly combat: Combat; readonly missions: Missions; readonly career: Career;
   cars: Car[] = [];
   ppl: Human[] = [];
   player: Human;
@@ -84,6 +86,7 @@ export class Game {
     this.police = new Police(this);
     this.hud = new Hud(this);
     this.missions = new Missions(this);
+    this.career = new Career(this);
     for (let i = 0; i < 8; i++) {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).translate(0, 0.5, 0), new THREE.ShaderMaterial({
         uniforms: { c: { value: new THREE.Color() }, t: U.uTime }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -114,14 +117,18 @@ export class Game {
     try { localStorage.setItem(SAVE + '-opt', JSON.stringify(OPT)); } catch { /* private mode */ }
   }
   hasSave = false;
+  /** what the saved game looks like, for the title screen */
+  private peek = '';
   private load(): void {
     try {
       Object.assign(OPT, JSON.parse(localStorage.getItem(SAVE + '-opt') ?? '{}'));
       this.hasSave = !!localStorage.getItem(SAVE);
+      const s = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
+      if (s?.v === 1) this.peek = `JOB ${Math.min(7, s.done + 1)}/7`;
     } catch { /* corrupt or blocked storage: start fresh */ }
   }
   save(): void {
-    const s = { v: 1, cash: this.cash, armor: this.armor, owned: [...this.owned], ammo: this.ammo, mags: this.mags, stars: [...this.stars], stats: this.stats, done: this.missions.done, hour: this.sky.hour };
+    const s = { v: 1, cash: this.cash, armor: this.armor, owned: [...this.owned], ammo: this.ammo, mags: this.mags, stars: [...this.stars], stats: this.stats, done: this.missions.done, hour: this.sky.hour, career: this.career.dump() };
     try { localStorage.setItem(SAVE, JSON.stringify(s)); this.hasSave = true; } catch { /* ignore */ }
   }
   private restore(): void {
@@ -130,7 +137,7 @@ export class Game {
       if (s?.v !== 1) return;
       this.cash = s.cash; this.armor = s.armor; this.owned = new Set(s.owned); this.stars = new Set(s.stars);
       Object.assign(this.ammo, s.ammo); Object.assign(this.mags, s.mags); Object.assign(this.stats, s.stats);
-      this.missions.done = s.done; this.sky.hour = s.hour;
+      this.missions.done = s.done; this.sky.hour = s.hour; this.career.read(s.career);
       for (const d of this.drops) if (d.id !== undefined && this.stars.has(d.id)) this.remove(d);
       this.drops = this.drops.filter((d) => d.id === undefined || !this.stars.has(d.id));
       const h = this.city.places.safe;
@@ -144,7 +151,7 @@ export class Game {
     this.paused = false;
     const go = (cont: boolean) => () => { if (cont) this.restore(); this.start(cont); };
     this.hud.menu = { title: 'MAIN MENU', sel: 0, items: [
-      ...(this.hasSave ? [{ label: 'CONTINUE', act: go(true) }] : []),
+      ...(this.hasSave ? [{ label: 'CONTINUE', value: this.peek, act: go(true) }] : []),
       { label: 'NEW GAME', act: go(false) },
       { label: 'OPTIONS', act: () => this.optionsMenu(() => this.titleMenu()) },
       { label: 'CONTROLS', act: () => this.controlsMenu(() => this.titleMenu()) },
@@ -167,8 +174,9 @@ export class Game {
     this.paused = true;
     this.input.unlock();
     const back = (): void => { this.paused = false; this.hud.menu = null; this.input.clear(); this.input.lock(); };
-    const show = (): void => { this.hud.menu = { title: 'PAUSED', sel: 0, back, sub: `STARFISH ${this.stars.size}/20  STUNTS ${this.stats.jumps}`, items: [
+    const show = (): void => { this.hud.menu = { title: 'PAUSED', sel: 0, back, sub: `LEVEL ${this.career.rank.level}   ${this.career.complete}% DONE   STARS ${this.stars.size}/20`, items: [
       { label: 'RESUME', act: back },
+      { label: 'GOALS', act: () => { this.hud.menu = { title: 'GOALS', sel: 3, sub: `${this.career.goalsDone} DONE SO FAR`, back: show, items: [...this.career.goalLines().map((q) => ({ ...q, act: () => {} })), { label: 'BACK', act: show }] }; } },
       ...(this.missions.active ? [{ label: 'ABANDON JOB', act: () => { back(); this.missions.fail('JOB ABANDONED'); } }] : []),
       { label: 'OPTIONS', act: () => this.optionsMenu(show) },
       { label: 'CONTROLS', act: () => this.controlsMenu(show) },
@@ -193,7 +201,7 @@ export class Game {
     const back = (): void => { this.paused = false; this.hud.menu = null; this.input.clear(); this.input.lock(); };
     const buy = (p: number, f: () => void): void => { if (this.cash < p) { this.audio.click(); return; } this.cash -= p; f(); this.audio.cash(); show(this.hud.menu!.sel); };
     const show = (sel: number): void => { this.hud.menu = { title: 'GUN SHOP', sub: `CASH $${this.cash}`, sel, back, items: [
-      ...ORDER.slice(1).map((id) => { const g = GUNS[id], own = this.owned.has(id), p = own ? Math.round(g.price * 0.2) : g.price; return { label: own && g.clip ? g.name + ' AMMO' : g.name, value: own && !g.clip ? 'OWNED' : '$' + p, off: (own && !g.clip) || this.cash < p, act: () => buy(p, () => this.give(id, g.ammo)) }; }),
+      ...ORDER.slice(1).map((id) => { const g = GUNS[id], own = this.owned.has(id), p = own ? Math.round(g.price * 0.2) : g.price, lv = own ? 0 : GUN_LEVEL[id] ?? 0, no = lv > this.career.rank.level; return { label: own && g.clip ? g.name + ' AMMO' : g.name, value: no ? 'LEVEL ' + lv : own && !g.clip ? 'OWNED' : '$' + p, off: no || (own && !g.clip) || this.cash < p, act: () => buy(p, () => this.give(id, g.ammo)) }; }),
       { label: 'BODY ARMOR', value: '$400', off: this.armor >= 100 || this.cash < 400, act: () => buy(400, () => { this.armor = 100; }) },
       { label: 'LEAVE', act: back },
     ] }; };
@@ -250,12 +258,12 @@ export class Game {
   }
   private remove(d: Drop): void { this.pipe.scene.remove(d.mesh); }
   private placeStars(): void {
-    const P = this.city.places, spots: [number, number][] = [[P.pier.x, P.pier.z + 3], [246, PIER_Z + 20], [250, -200], [252, 250]];
-    for (const k of ['tower', 'bank', 'spray', 'rosa', 'hotel', 'mojito', 'mansion', 'hideout', 'chop', 'docks', 'park'] as const) spots.push([P[k].x + 5, P[k].z + 3]);
-    for (const [i, j] of [[1, 1], [4, 6], [2, 5], [5, 2], [3, 0]]) spots.push([XS[i] + 11, ZS[j] + 11]);
+    const P = this.city.places, spots: [number, number][] = [[P.pier.x, P.pier.z + 3], [246, PIER_Z + 20], [250 + coast(-200), -200], [252 + coast(250), 250]];
+    for (const k of ['tower', 'bank', 'spray', 'rosa', 'hotel', 'mojito', 'mansion', 'hideout', 'chop', 'docks', 'park'] as const) { const q = this.city.beside(k, 5, 0.5); spots.push([q.x, q.z]); }
+    for (const [x, z] of [[-240, -172], [20, 256], [-195, 85], [140, -98], [-55, -238]]) { const q = this.city.walkAt(x, z); spots.push([q.x, q.z]); }
     spots.slice(0, 20).forEach(([x, z], i) => { const p = { x, z }; this.city.col.push(p, 0.8, 0.2, 1.5); this.drop(p.x, p.z, 'star', 1, undefined, i); });
-    for (const k of ['park', 'docks', 'hotel', 'mansion', 'rosa'] as const) this.drop(P[k].x - 4, P[k].z + 2, 'health', 100, undefined, -1);
-    for (const k of ['docks', 'chop', 'pier'] as const) this.drop(P[k].x - 3, P[k].z - 2, 'armor', 100, undefined, -1);
+    for (const k of ['park', 'docks', 'hotel', 'mansion', 'rosa'] as const) this.drop(this.city.beside(k, -4).x, this.city.beside(k, -4).z, 'health', 100, undefined, -1);
+    for (const k of ['docks', 'chop', 'pier'] as const) this.drop(this.city.beside(k, -3).x, this.city.beside(k, -3).z, 'armor', 100, undefined, -1);
   }
   private pickups(dt: number): void {
     const P = this.player;
@@ -275,7 +283,7 @@ export class Game {
       if (d.kind === 'health') P.hp = 100;
       if (d.kind === 'armor') this.armor = 100;
       if (d.kind === 'gun') { const g = GUNS[d.gun!], had = this.owned.has(d.gun!); this.give(d.gun!, Math.ceil(g.clip * 0.8)); this.hud.toast(g.name, had ? 'AMMO' : 'PICKED UP'); }
-      if (d.kind === 'star') { this.stars.add(d.id!); const n = this.stars.size; this.addCash(n === 20 ? 20000 : 250); this.hud.toast(`STARFISH ${n}/20`, n === 20 ? '+$20000' : '+$250'); if (n === 20) this.audio.good(); this.save(); }
+      if (d.kind === 'star') { this.stars.add(d.id!); this.career.track('star'); this.career.gain(25); const n = this.stars.size; this.addCash(n === 20 ? 20000 : 250); this.hud.toast(`STARFISH ${n}/20`, n === 20 ? '+$20000' : '+$250'); if (n === 20) this.audio.good(); this.save(); }
       this.audio.pickup();
       d.t = d.id === -1 ? -90 : 1e9;
     }
@@ -342,9 +350,10 @@ export class Game {
     this.hud.toast(w ? 'PATCHED UP' : 'BAILED OUT', `-$${bill}`);
     this.save();
   }
-  onKill(_h: Human, head: boolean): void {
+  onKill(h: Human, head: boolean): void {
     this.stats.kills++;
-    if (head) this.stats.heads++;
+    if (head) { this.stats.heads++; this.career.track('head'); }
+    if (h.role === 'gang' || h.role === 'cop') this.career.gain(head ? 5 : 3);
     this.hitStop(head ? 0.07 : 0.035);
   }
 
@@ -410,7 +419,7 @@ export class Game {
     c.hand = i.hand;
     const nos = i.nitro && this.nos > 0 && c.throttle > 0;
     c.boost = nos ? 1 : 0;
-    this.nos = clamp(this.nos + (nos ? -dt * 0.32 : dt * (c.slip > 3 ? 0.16 : 0.05)), 0, 1);
+    this.nos = clamp(this.nos + (nos ? (-dt * 0.32) / (1 + c.nos * 0.45) : dt * (c.slip > 3 ? 0.16 : 0.05)), 0, 1);
     if (nos) { const b = c.s.z0; this.fx.part({ x: c.x + Math.sin(c.yaw) * b, y: c.y + 0.35, z: c.z + Math.cos(c.yaw) * b, vx: c.vx * 0.7, vz: c.vz * 0.7, s0: 0.4, s1: 0.05, life: 0.16, r: 0.8, g: 2.6, b: 6, shape: 1, add: true }); }
     P.x = c.x; P.z = c.z; P.y = c.y; P.vx = c.vx; P.vz = c.vz; P.yaw = c.yaw; P.gait = 0;
     if (i.hit('radio')) { this.audio.station = (this.audio.station + 1) % 4; this.hud.station(); }
@@ -418,13 +427,13 @@ export class Game {
     i.hit('jump');
     if (i.hit('enter')) { this.leave(false); return; }
     // stunt jumps: airtime after real distance
-    if (c.air) { if (!this.airT) { this.airX = c.x; this.airZ = c.z; } this.airT += dt; } else { if (this.airT > 0.95) { const m = Math.round(Math.hypot(c.x - this.airX, c.z - this.airZ)); if (m > 12) { this.stats.jumps++; this.addCash(m * 10); this.hud.toast(`STUNT ${m}M`, '+$' + m * 10); this.nos = 1; } } this.airT = 0; }
+    if (c.air) { if (!this.airT) { this.airX = c.x; this.airZ = c.z; } this.airT += dt; } else { if (this.airT > 0.95) { const m = Math.round(Math.hypot(c.x - this.airX, c.z - this.airZ)); if (m > 12) { this.stats.jumps++; this.addCash(m * 10); this.career.track('stunt', m); this.career.gain(m / 3); this.hud.toast(`STUNT ${m}M`, '+$' + m * 10); this.nos = 1; } } this.airT = 0; }
     // near misses feed the nitro
     this.nearMiss -= dt;
-    if (c.speed > 20 && this.nearMiss < 0) for (const o of this.cars) if (o !== c && o.mode === 'traffic') { const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < 3.1 && d > 2) { this.nearMiss = 1.5; this.nos = Math.min(1, this.nos + 0.12); this.addCash(20); this.hud.toast('NEAR MISS', '+$20'); break; } }
+    if (c.speed > 20 && this.nearMiss < 0) for (const o of this.cars) if (o !== c && o.mode === 'traffic') { const d = Math.hypot(o.x - c.x, o.z - c.z); if (d < 3.1 && d > 2) { this.nearMiss = 1.5; this.nos = Math.min(1, this.nos + 0.12); this.addCash(20); this.career.track('near'); this.career.gain(2); this.hud.toast('NEAR MISS', '+$20'); break; } }
     if (c.wreck) {
       this.leave(true);
-      if (this.city.baseY(P.x, P.z) < -1.4) { let b = { x: XS[6] + 11, z: P.z }, m = 1e9; for (const x of XS) for (const z of ZS) { const d = Math.hypot(x + 11 - P.x, z + 11 - P.z); if (d < m) { m = d; b = { x: x + 11, z: z + 11 }; } } this.teleport(b.x, b.z, this.camYaw); this.pipe.fade = 1; this.hud.toast('WASHED ASHORE', ''); }
+      if (this.city.baseY(P.x, P.z) < -1.4) { const b = this.city.walkAt(P.x, P.z); this.teleport(b.x, b.z, this.camYaw); this.pipe.fade = 1; this.hud.toast('WASHED ASHORE', ''); }
     }
   }
 
@@ -558,7 +567,7 @@ export class Game {
       const l = Math.max(0.5, col.ray(px, py, pz, -dx, -dy, -dz, this.camDist + 0.3) - 0.3);
       this.boom = snap || l < this.boom ? l : this.boom + (l - this.boom) * damp(6, dt);
       // follow with a touch of lag so motion reads
-      const e = snap ? 1 : damp(c ? 22 : 26, dt), ty = Math.max(this.city.baseY(px - dx * this.boom, pz - dz * this.boom) + 0.25, py - dy * this.boom);
+      const e = snap ? 1 : damp(c ? 22 : 26, dt), ty = Math.max(this.city.floorY(px - dx * this.boom, pz - dz * this.boom, py) + 0.25, py - dy * this.boom);
       this.look.set(px, lerp(snap ? py : this.look.y, py, e), pz);
       this.pos.set(px - dx * this.boom, lerp(snap ? ty : this.pos.y, ty, e), pz - dz * this.boom);
       this.look.set(this.pos.x + dx, this.pos.y + dy, this.pos.z + dz);
@@ -583,7 +592,7 @@ export class Game {
   private titleCam(dt: number): void {
     this.titleT += dt;
     // slow glides past the best corners of town
-    const S: [number, number, number, number, number, number, number, number][] = [[238, 5, 90, 214, 4, 20, -26, 0], [262, 9, 44, 330, 12, 2, 0, -22], [212, 2.4, -60, 209, 5, 60, 0, 34], [150, 46, 160, 40, 22, 0, -30, -14]];
+    const S: [number, number, number, number, number, number, number, number][] = [[-20, 30, 122, -44, 4, 30, -34, 0], [240, 6, 118, 206, 7, 20, -8, -34], [-164, 13, -104, -190, 8, -20, -20, 38], [262, 9, 44, 330, 12, 2, 0, -22], [-150, 40, 212, -60, 22, 40, 34, 0]];
     const L = 9, n = Math.floor(this.titleT / L) % S.length, t = (this.titleT % L) / L, [x, y, z, a, b, c, vx, vz] = S[n], cam = this.pipe.camera;
     cam.position.set(x + vx * t, y + t * 1.2, z + vz * t);
     cam.fov = 52;
@@ -648,7 +657,7 @@ export class Game {
     const by = c.lastHitBy === 'player' ? this.player : null;
     if (c === this.car) this.combat.hurt(this.player, 500, null, 0, 4, 0, false);
     c.vy = 7; c.air = true; c.y += 0.2; c.yr = rand(-3, 3);
-    if (by) { this.stats.wrecks++; }
+    if (by) { this.stats.wrecks++; this.career.track('wreck'); this.career.gain(5); }
     c.tag = '';
     this.combat.boom(c.x, c.y + 0.3, c.z, 1, by, c);
   }

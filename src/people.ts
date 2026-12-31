@@ -41,7 +41,7 @@ export class Human {
   private pj: Float32Array | null = null;
   ragT = 0; rest = 0; getUp = 0;
   /** ai */
-  state = 'walk'; st = 0; tx = 0; tz = 0; cd = rand(0, 1); acc = 0.5; tag = ''; see = 0; cash = Math.random() < 0.6 ? (rand(8, 90) | 0) : 0; speedK = rand(0.85, 1.15); strafe = 1; path = 0; corner = 0; blockI = 0; blockJ = 0; ccw = Math.random() < 0.5 ? 1 : -1; off = rand(-1.2, 1.2);
+  state = 'walk'; st = 0; tx = 0; tz = 0; cd = rand(0, 1); acc = 0.5; tag = ''; see = 0; cash = Math.random() < 0.6 ? (rand(8, 90) | 0) : 0; speedK = rand(0.85, 1.15); strafe = 1; path = 0; corner = 0; blockI = -1; blockJ = 1; side = 1; ccw = Math.random() < 0.5 ? 1 : -1; off = rand(-1.2, 1.2);
   hidden = false;
   constructor(public x: number, public z: number, public yaw: number, public look: Look, public role: Role, city: City) {
     this.y = city.groundY(x, z, 3);
@@ -59,7 +59,7 @@ export class Human {
     city.col.push(p, 0.32, this.y, 1.7);
     city.breakNear(p.x, p.z, 0.3, (b) => { if (b.name === 'umbrella' || b.name === 'cone') return; const dx = p.x - b.x, dz = p.z - b.z, d = Math.hypot(dx, dz) || 1, r = 0.3 + b.r; if (d < r && this.y < b.y + b.h) { p.x = b.x + (dx / d) * r; p.z = b.z + (dz / d) * r; } });
     // refuse to walk off into deep water
-    if (city.baseY(p.x, p.z) < -1.75 && city.baseY(p.x, p.z) < city.baseY(this.x, this.z) - 0.001) { p.x = this.x; p.z = this.z; this.vx = this.vz = 0; }
+    if (city.floorY(p.x, p.z, this.y) < -1.75 && city.floorY(p.x, p.z, this.y) < city.floorY(this.x, this.z, this.y) - 0.001) { p.x = this.x; p.z = this.z; this.vx = this.vz = 0; }
     this.x = p.x; this.z = p.z;
     const g = city.groundY(this.x, this.z, this.y + 0.1);
     if (this.air || this.y > g + 0.45) {
@@ -252,7 +252,7 @@ export class PeopleRenderer {
   private all: THREE.InstancedMesh[] = [];
   static CAP = 90;
   constructor(scene: THREE.Scene) {
-    const mat = worldMat({}), C = PeopleRenderer.CAP;
+    const mat = worldMat({ actor: true }), C = PeopleRenderer.CAP;
     const mk = (g: Geo, n: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(g.build(), mat, n);
       m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3);

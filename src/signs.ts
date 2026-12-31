@@ -25,6 +25,8 @@ export class Signs {
   private p: number[] = [];
   private uv: number[] = [];
   private em: number[] = [];
+  /** optional placement: position and yaw applied to every sign added */
+  frame: { x: number; z: number; s: number; c: number } | null = null;
 
   constructor() {
     this.cv.width = W;
@@ -84,7 +86,8 @@ export class Signs {
     const a = (face * Math.PI) / 2, rx = Math.cos(a), rz = -Math.sin(a), hw = w / 2, hh = h / 2;
     const V = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]], u = [[r[0], r[1] + r[3]], [r[0] + r[2], r[1] + r[3]], [r[0] + r[2], r[1]], [r[0], r[1]]];
     for (const i of [0, 1, 2, 0, 2, 3]) {
-      this.p.push(x + rx * V[i][0], y + V[i][1], z + rz * V[i][0]);
+      const px = x + rx * V[i][0], pz = z + rz * V[i][0], f = this.frame;
+      if (f) this.p.push(f.x + px * f.c + pz * f.s, y + V[i][1], f.z - px * f.s + pz * f.c); else this.p.push(px, y + V[i][1], pz);
       this.uv.push(u[i][0] / W, 1 - u[i][1] / H);
       this.em.push(em);
     }

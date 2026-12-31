@@ -8,7 +8,7 @@ interface Btn { id: string; label: string; x: number; y: number; r: number; car?
 export const BTNS: Btn[] = [
   { id: 'fire', label: 'FIRE', x: 70, y: 86, r: 40, foot: true }, { id: 'jump', label: 'JUMP', x: 158, y: 52, r: 28, foot: true }, { id: 'aim', label: 'AIM', x: 62, y: 178, r: 28, foot: true }, { id: 'next', label: 'GUN', x: 148, y: 132, r: 24, foot: true },
   { id: 'gas', label: 'GAS', x: 70, y: 92, r: 42, car: true }, { id: 'rev', label: 'BRAKE', x: 164, y: 58, r: 32, car: true }, { id: 'hand', label: 'DRIFT', x: 60, y: 186, r: 28, car: true }, { id: 'nitro', label: 'NOS', x: 148, y: 142, r: 25, car: true },
-  { id: 'enter', label: 'CAR', x: 228, y: 48, r: 26 }, { id: 'pause', label: 'II', x: 34, y: -30, r: 20 },
+  { id: 'enter', label: 'CAR', x: 228, y: 48, r: 26 }, { id: 'job', label: 'START', x: 228, y: 118, r: 26 }, { id: 'pause', label: 'II', x: 34, y: -30, r: 20 },
 ];
 
 /** keyboard + mouse, gamepad and touch folded into one state */
@@ -20,6 +20,8 @@ export class Input {
   touch = false; pad = false;
   locked = false;
   inCar = false;
+  /** a challenge, shift or workshop is in reach */
+  canJob = false;
   /** last pointer position in css px, for menus */
   px = -1; py = -1; click = false;
   sens = 1;
@@ -64,7 +66,7 @@ export class Input {
       for (const t of Array.from(e.changedTouches)) {
         this.px = t.clientX; this.py = t.clientY; this.click = true;
         const b = this.at(t.clientX, t.clientY);
-        if (b) { this.held.set(t.identifier, b.id); if (b.id === 'jump') this.hits.add('jump'); if (b.id === 'enter') this.hits.add('enter'); if (b.id === 'next') this.hits.add('next'); if (b.id === 'pause') this.hits.add('pause'); }
+        if (b) { this.held.set(t.identifier, b.id); if (b.id === 'jump') this.hits.add('jump'); if (b.id === 'enter') this.hits.add('enter'); if (b.id === 'next') this.hits.add('next'); if (b.id === 'job') this.hits.add('job'); if (b.id === 'pause') this.hits.add('pause'); }
         else if (t.clientX < innerWidth * 0.42 && !this.stick) this.stick = { id: t.identifier, x: t.clientX, y: t.clientY, dx: 0, dy: 0 };
         else if (!this.look) this.look = { id: t.identifier, x: t.clientX, y: t.clientY };
       }
@@ -81,7 +83,7 @@ export class Input {
     el.addEventListener('touchcancel', end);
   }
   at(x: number, y: number): Btn | undefined {
-    return BTNS.find((b) => (b.car === undefined && b.foot === undefined ? true : this.inCar ? b.car : b.foot) && Math.hypot(x - (innerWidth - b.x), y - (b.y < 0 ? -b.y : innerHeight - b.y)) < b.r * 1.15);
+    return BTNS.find((b) => (b.id !== 'job' || this.canJob) && (b.car === undefined && b.foot === undefined ? true : this.inCar ? b.car : b.foot) && Math.hypot(x - (innerWidth - b.x), y - (b.y < 0 ? -b.y : innerHeight - b.y)) < b.r * 1.15);
   }
   lock(): void {
     if (this.touch || this.pad || this.locked) return;

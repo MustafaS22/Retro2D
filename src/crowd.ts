@@ -1,8 +1,8 @@
 import type { Car } from './cars';
-import { XS, ZS } from './city';
 import { GUNS } from './combat';
 import type { Game } from './game';
 import { Human, gangLook, randomLook, type GunId } from './people';
+import { coast } from './roads';
 import { clamp, pick, rand } from './util';
 
 /** pedestrians, gang members and the shooting brain that gangs, cops and allies share */
@@ -34,6 +34,7 @@ export class Crowd {
     c.horn = 0;
     c.brake = 0.4;
     const h = this.add(new Human(c.x + k * (c.s.w + 0.6), c.z - s * (c.s.w + 0.6), c.yaw, randomLook(), 'civ', g.city));
+    h.y = g.city.groundY(h.x, h.z, c.y + 0.5);
     h.state = 'flee';
     h.st = 12;
     h.tx = c.x;
@@ -57,47 +58,47 @@ export class Crowd {
   }
 
   private spawnCiv(near: boolean): void {
-    const g = this.g, f = g.focus;
-    for (let n = 0; n < 8; n++) {
-      const beach = f.x > 150 && Math.random() < 0.5;
-      const i = beach ? 6 : (Math.random() * 6) | 0, j = (Math.random() * 7) | 0;
-      const h = { x: 0, z: 0 };
-      if (beach) { h.x = rand(222, 230); h.z = f.z + rand(-80, 80); } else {
-        const side = (Math.random() * 4) | 0, t = Math.random(), x0 = XS[i] + 10.6, x1 = XS[i + 1] - 10.6, z0 = ZS[j] + 10.6, z1 = ZS[j + 1] - 10.6;
-        h.x = side % 2 ? (side === 1 ? x1 : x0) : x0 + (x1 - x0) * t;
-        h.z = side % 2 ? z0 + (z1 - z0) * t : side === 0 ? z0 : z1;
+    const g = this.g, f = g.focus, N = g.city.net;
+    for (let n = 0; n < 14; n++) {
+      const beach = f.x - coast(f.z) > 150 && Math.random() < 0.4, e = pick(N.edges), side = Math.random() < 0.5 ? 1 : -1, s = rand(e.ta, e.len - e.tb);
+      let x: number, z: number;
+      if (beach) { z = f.z + rand(-80, 80); x = rand(222, 230) + coast(z); } else {
+        if (e.fast) continue;
+        const p = N.at(e, s), o = side * (e.hw + 2.2);
+        x = p.x - p.tz * o; z = p.z + p.tx * o;
       }
-      const d = Math.hypot(h.x - f.x, h.z - f.z);
-      if (Math.abs(h.z) > 325 || d > 85 || d < (near ? 8 : 26) || (!near && d < 60 && g.inView(h.x, 1, h.z, 1))) continue;
-      const p = this.add(new Human(h.x, h.z, rand(0, 6), randomLook(), 'civ', g.city));
-      p.blockI = i;
-      p.blockJ = j;
-      p.corner = (Math.random() * 4) | 0;
+      const d = Math.hypot(x - f.x, z - f.z);
+      if (Math.abs(z) > 325 || d > 85 || d < (near ? 8 : 26) || (!near && d < 60 && g.inView(x, 1, z, 1))) continue;
+      const p = this.add(new Human(x, z, rand(0, 6), randomLook(), 'civ', g.city));
+      p.blockI = beach ? -1 : e.id;
+      p.blockJ = Math.random() < 0.5 ? 1 : -1;
+      p.side = side;
       this.nextCorner(p);
       if (Math.random() < 0.12) { p.state = 'phone'; p.st = rand(6, 16); }
       return;
     }
   }
+  /** next point along the pavement. blockI = street, blockJ = direction along it, side = which pavement */
   private nextCorner(h: Human): void {
-    if (h.blockI === 6) { h.tx = rand(222, 230); h.tz = clamp(h.z + (Math.random() < 0.5 ? -1 : 1) * rand(25, 70), -322, 322); return; }
-    // now and then cross to the next block
-    if (Math.random() < 0.28) {
-      const [di, dj] = pick([[1, 0], [-1, 0], [0, 1], [0, -1]]), i = h.blockI + di, j = h.blockJ + dj;
-      if (i >= 0 && j >= 0 && i < 6 && j < 7) {
-        h.blockI = i;
-        h.blockJ = j;
-        let b = 1e9;
-        for (let c = 0; c < 4; c++) { const [x, z] = this.cornerAt(h, c), d = Math.hypot(x - h.x, z - h.z); if (d < b) { b = d; h.corner = c; } }
-        [h.tx, h.tz] = this.cornerAt(h, h.corner);
-        return;
+    if (h.blockI < 0) { h.tz = clamp(h.z + (Math.random() < 0.5 ? -1 : 1) * rand(25, 70), -290, 295); h.tx = rand(222, 230) + coast(h.tz); return; }
+    const N = this.g.city.net;
+    let e = N.edges[h.blockI], s = N.on(e, h.x, h.z) + h.blockJ * rand(9, 16);
+    if (s < e.ta || s > e.len - e.tb) {
+      // round the corner on the same pavement, or now and then over the crossing
+      const node = N.nodes[h.blockJ > 0 ? e.b : e.a], i = node.out.findIndex((o) => o.e === e.id && o.end === (h.blockJ > 0 ? 1 : 0)), right = h.side * h.blockJ;
+      if (Math.random() < 0.25) { h.side = -h.side; h.blockJ = -h.blockJ; s = h.blockJ > 0 ? e.ta + 2 : e.len - e.tb - 2; } else {
+        let o = node.out[i];
+        for (let k = 1; k <= node.out.length; k++) { o = node.out[(i + right * k + node.out.length * 9) % node.out.length]; if (!N.edges[o.e].fast) break; }
+        e = N.edges[o.e];
+        h.blockI = e.id;
+        h.blockJ = o.end ? -1 : 1;
+        h.side = right * h.blockJ;
+        s = o.end ? e.len - e.tb - 1.5 : e.ta + 1.5;
       }
     }
-    h.corner = (h.corner + h.ccw + 4) % 4;
-    [h.tx, h.tz] = this.cornerAt(h, h.corner);
-  }
-  private cornerAt(h: Human, c: number): [number, number] {
-    const o = 10.5 + h.off * 0.7;
-    return [c === 1 || c === 2 ? XS[h.blockI + 1] - o : XS[h.blockI] + o, c >= 2 ? ZS[h.blockJ + 1] - o : ZS[h.blockJ] + o];
+    const p = N.at(e, clamp(s, 0, e.len)), o = h.side * (e.hw + 2.1 + h.off * 0.7);
+    h.tx = p.x - p.tz * o;
+    h.tz = p.z + p.tx * o;
   }
 
   walk(h: Human, dt: number, tx: number, tz: number, v: number): number {

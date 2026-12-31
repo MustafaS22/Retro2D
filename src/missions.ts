@@ -1,5 +1,4 @@
 import type { Car, CarType } from './cars';
-import { HW, XS, ZS } from './city';
 import type { Game } from './game';
 import { Human, randomLook, type GunId, type Look } from './people';
 import { clamp, pick, rand } from './util';
@@ -46,17 +45,18 @@ export class Missions {
   // flow ------------------------------------------------------------------------
   start(i: number): void {
     const j = this.jobs[i];
+    const t0 = this.g.traffic.time;
     this.begin(j.name, (function* (m: Missions): Step {
       yield* j.run();
       if (!m.active) return; // failed: no pay
+      // replays pay a quarter
+      m.g.career.jobDone(i, j.name, m.g.traffic.time - t0, m.done > i ? Math.round(j.pay / 4) : j.pay);
       m.done = Math.max(m.done, i + 1);
-      m.g.addCash(j.pay);
-      m.g.hud.banner('JOB DONE', '+$' + j.pay.toLocaleString('en-US'), GOLD, 4);
       m.g.audio.good();
     })(this));
     if (i > 0) this.g.hud.banner(j.name, '', PINK, 2.6);
   }
-  private begin(name: string, s: Step): void {
+  begin(name: string, s: Step): void {
     this.name = name;
     this.active = true;
     this.run = s;
@@ -95,13 +95,9 @@ export class Missions {
       return true;
     }
     if (near('guns') || near('guns2')) { g.shopMenu(); return true; }
+    if (near('cars')) { g.career.showroom(); return true; }
     if (near('safe') && !this.active) {
-      if (g.police.stars) { g.hud.toast('NOT WITH COPS OUTSIDE', ''); return true; }
-      g.pipe.fade = 1;
-      g.sky.hour = (g.sky.hour + 6) % 24;
-      P.hp = 100;
-      g.save();
-      g.hud.toast('GAME SAVED', 'SLEPT 6 HOURS');
+      if (g.police.stars) g.hud.toast('NOT WITH COPS OUTSIDE', ''); else g.career.home();
       return true;
     }
     return false;
@@ -114,17 +110,20 @@ export class Missions {
     this.promptText = '';
     if (this.lines.length && !hud.talking) { const [w, t] = this.lines.shift()!; hud.say(w, t); }
     const at = (k: string): number => Math.hypot(C[k].x - P.x, C[k].z - P.z);
-    for (const k of ['guns', 'guns2', 'spray', 'safe'] as const) {
-      const d = at(k), col = k === 'spray' ? CYAN : k === 'safe' ? GREEN : GOLD;
+    for (const k of ['guns', 'guns2', 'spray', 'safe', 'cars'] as const) {
+      const d = at(k), col = k === 'spray' ? CYAN : k === 'safe' ? GREEN : k === 'cars' ? '#b888ff' : GOLD;
       if (d < 220) hud.blips.push({ x: C[k].x, z: C[k].z, c: col });
       if (d < 60) g.marks.push({ x: C[k].x, z: C[k].z, r: k === 'spray' ? 2.4 : 1.1, c: hex(col) });
-      if (!g.car && d < 2.6 && k !== 'spray') this.promptText = k === 'safe' ? 'F  SLEEP AND SAVE' : 'F  BUY GUNS';
+      if (!g.car && d < 2.6 && k !== 'spray') this.promptText = k === 'safe' ? 'F  GO INSIDE' : (k === 'cars' ? 'F  BUY A CAR' : 'F  BUY GUNS');
     }
     if (g.car && at('spray') < 7) {
       if (g.police.stars || g.car.hp < g.car.s.hp * 0.9) {
         if (g.cash < 200) this.promptText = 'RESPRAY COSTS $200';
         else if (g.car.speed > 3) this.promptText = 'STOP FOR A RESPRAY';
         else { g.addCash(-200); g.pipe.fade = 1; g.car.hp = g.car.s.hp; g.car.burn = -1; g.car.paint = pick([[0.9, 0.2, 0.5], [0.1, 0.6, 0.7], [0.9, 0.7, 0.1], [0.4, 0.2, 0.7]]); g.police.clear(); hud.toast('FRESH PAINT', 'COPS LOST YOU'); g.audio.reload(); }
+      } else if (g.car.speed < 3) {
+        this.promptText = g.car.own ? 'T  TUNE AND PAINT' : 'T  WORKSHOP';
+        if (g.input.hit('job')) g.career.workshop();
       }
     }
     if (this.run) {
@@ -143,14 +142,17 @@ export class Missions {
   }
   private idle(dt: number): void {
     const g = this.g, P = g.player;
-    void dt;
+    g.career.update(dt);
+    const o = g.career.offer();
+    if (this.active) return;
+    if (o) { this.promptText = o; if (g.car?.type === 'taxi') return; }
     if (g.car?.type === 'taxi') { this.promptText = 'T  START TAXI SHIFT'; if (g.input.hit('job')) { this.fares = 0; this.begin('TAXI SHIFT', this.taxi(g.car)); return; } }
     g.input.hit('job');
     if (this.done >= this.jobs.length) return;
     const j = this.jobs[this.done], p = g.city.places[j.at], d = Math.hypot(p.x - P.x, p.z - P.z);
     g.hud.blips.push({ x: p.x, z: p.z, c: PINK, big: true, label: j.who });
     g.marks.push({ x: p.x, z: p.z, r: 1.2, c: hex(PINK) });
-    if (d < 90 && !this.contact) { const q = { x: p.x + 1.5, z: p.z - 2.4 }; g.city.col.push(q, 0.5, 0.2, 1.7); const h = new Human(q.x, q.z, 0, CONTACT[j.who], 'contact', g.city); h.tag = 'safe'; g.ppl.push(h); this.contact = h; } else if (d > 120 && this.contact) { this.contact.gone = true; this.contact = null; }
+    if (d < 90 && !this.contact) { const q = g.city.beside(j.at, 2, -1); const h = new Human(q.x, q.z, 0, CONTACT[j.who], 'contact', g.city); h.tag = 'safe'; g.ppl.push(h); this.contact = h; } else if (d > 120 && this.contact) { this.contact.gone = true; this.contact = null; }
     if (d < 3.4 && !g.car) this.promptText = `F  ${j.name}`;
   }
 
@@ -185,7 +187,7 @@ export class Missions {
     c.tag = 'job';
     return c;
   }
-  private crew(x: number, z: number, r: number, color: number, guns: GunId[], fight = false): Human[] {
+  crew(x: number, z: number, r: number, color: number, guns: GunId[], fight = false): Human[] {
     return guns.map((w, i) => {
       const a = (i / guns.length) * 6.28 + rand(-0.3, 0.3), p = { x: x + Math.cos(a) * r * rand(0.6, 1), z: z + Math.sin(a) * r * rand(0.6, 1) };
       this.g.city.col.push(p, 0.6, 0.2, 1.7);
@@ -195,18 +197,13 @@ export class Missions {
     });
   }
   /** kerb lane beside a place, for parking mission cars */
-  private kerb(k: string): { x: number; z: number; yaw: number } {
-    const p = this.g.city.places[k], near = (a: number[], v: number): number => a.reduce((b, q) => (Math.abs(q - v) < Math.abs(b - v) ? q : b)), X = near(XS, p.x), Z = near(ZS, p.z);
-    if (Math.abs(X - p.x) < Math.abs(Z - p.z)) { const s = Math.sign(p.x - X) || 1; return { x: X + s * 5.2, z: p.z, yaw: s > 0 ? Math.PI : 0 }; }
-    const s = Math.sign(p.z - Z) || 1;
-    return { x: p.x, z: Z + s * 5.2, yaw: (s * Math.PI) / 2 };
-  }
+  private kerb(k: string): { x: number; z: number; yaw: number } { const p = this.g.city.places[k]; return this.g.city.kerbAt(p.x, p.z); }
 
   // jobs ------------------------------------------------------------------------------
   private *fresh(): Step {
-    const g = this.g, s = g.city.places.start, h = g.city.places.safe, c = this.carAt('sports', 215, s.z - 13, Math.PI);
+    const g = this.g, s = g.city.places.start, h = this.kerb('safe'), k = g.city.kerbAt(s.x, s.z - 8), c = this.carAt('sports', k.x, k.z, k.yaw);
     this.talk(['ROSA', 'You must be the new kid. Rosa. We spoke on the phone.'], ['ROSA', 'My car is parked by the pier. Bring it home, no scratches.'], ['', 'WASD to move, mouse to look, F to get in a car.']);
-    yield* this.reach(h.x - 4, h.z, 9, 'DRIVE THE CAR TO THE SAFEHOUSE', c);
+    yield* this.reach(h.x, h.z, 9, 'DRIVE THE CAR TO THE SAFEHOUSE', c);
     if (!this.active) return;
     this.talk(['ROSA', 'Not bad. The place is yours. Sleep here, save here.'], ['ROSA', 'Hungry for work? Come see me at the diner.']);
     yield* this.wait(1);
@@ -221,7 +218,7 @@ export class Missions {
     yield* this.wipe(men, 'TAKE OUT THE HARBOR KINGS');
     this.talk(['ROSA', 'I can hear the sirens from here. Lose them, then come eat.']);
     yield* this.shake();
-    yield* this.reach(r.x, r.z, 7, 'GO BACK TO ROSA');
+    yield* this.reach(r.x, r.z, 8, 'GO BACK TO ROSA');
     if (!this.active) return;
     g.give('smg', 96);
     this.talk(['ROSA', 'Pie is on the house. So is this gun.']);
@@ -235,7 +232,7 @@ export class Missions {
     while (g.car !== c) {
       if (c.wreck) return this.fail('THE VENOM IS SCRAP');
       const d = Math.hypot(c.x - g.focus.x, c.z - g.focus.z);
-      if (!guards.length && d < 70) guards = this.crew(c.x + 7, c.z, 3, 0x20222a, ['pistol', 'pistol']);
+      if (!guards.length && d < 70) guards = this.crew(g.city.places.hotel.x, g.city.places.hotel.z, 3, 0x20222a, ['pistol', 'pistol']);
       this.goal = { x: c.x, z: c.z, r: 4 };
       g.hud.objective = 'STEAL THE VENOM GT';
       yield;
@@ -255,32 +252,49 @@ export class Missions {
     c.paint = [0.35, 0.1, 0.6];
     this.noHeat = true;
     while (g.car !== c) { if (c.wreck) return this.fail('NO CAR, NO RACE'); this.goal = { x: c.x, z: c.z, r: 3 }; g.hud.objective = 'GET IN THE STALLION'; yield; }
-    const I = XS.reduce((b, x, i) => (Math.abs(x - c.x) < Math.abs(XS[b] - c.x) ? i : b), 0);
-    // a loop of junctions around town starting from the kerb we are on
-    const nodes: [number, number][] = [[I, 6], [5, 6], [5, 3], [6, 3], [6, 1], [3, 1], [3, 3], [1, 3], [1, 5], [I, 5]];
-    this.cps = nodes.map(([i, j]) => [XS[i], ZS[j]]);
+    // a lap of the city: out along the beach, over the top of downtown, round the circle and home
+    const N = g.city.net, way: [number, number][] = [[117, 3], [210, 0], [203, -96], [187, -168], [22, -226], [0, -166], [-38, -14], [-44, 74], [-54, 146], [47, 110], [124, 72]];
+    const cps = way.map(([x, z]): [number, number] => { const n = N.nodes[N.nearNode(x, z)]; return [n.x, n.z]; });
+    const place = yield* this.lap(c, cps, ['sports', 'muscle', 'sports'], 29);
+    if (!place) return;
+    if (place > 1) return this.fail('SOMEBODY BEAT YOU');
+    this.goal = null;
+    this.talk(['MOJITO', 'They are crying in the parking lot. Drinks on me.']);
+  }
+  /** seconds the last lap took */
+  lapT = 0;
+  /** race a list of gates against three rivals; yields the finishing place, or 0 when it was lost some other way */
+  *lap(c: Car, gates: [number, number][], rivals: CarType[], pace: number): Generator<void, number, void> {
+    const g = this.g, N = g.city.net;
+    this.noHeat = true;
+    this.cps = gates;
     this.cp = 0;
-    const s = Math.sin(c.yaw), q = Math.cos(c.yaw);
-    (['sports', 'muscle', 'sports'] as CarType[]).forEach((t, i) => {
-      const o = this.carAt(t, c.x + s * (7 + i * 7), c.z + q * (7 + i * 7), c.yaw);
+    this.racers = [];
+    rivals.forEach((t, i) => {
+      const a = N.ahead(c.x, c.z, c.yaw, 7 + i * 7), o = this.carAt(t, a.x - Math.cos(a.yaw) * 5, a.z + Math.sin(a.yaw) * 5, a.yaw);
       o.mode = 'race';
       o.occupied = true;
-      this.racers.push({ c: o, cp: 0, pace: 29 + i * 2.5 });
+      this.racers.push({ c: o, cp: 0, pace: pace + i * 2.5 });
     });
     for (let n = 3; n > 0; n--) { g.hud.banner(String(n), '', GOLD, 0.9); g.audio.star(); const end = g.traffic.time + 1; while (g.traffic.time < end) { c.vx = c.vz = 0; for (const r of this.racers) r.c.vx = r.c.vz = 0; yield; } }
     g.hud.banner('GO!', '', GREEN, 1);
+    const t0 = g.traffic.time, name = c.s.name.toUpperCase();
+    let place = 1;
     while (this.cp < this.cps.length) {
-      if (c.wreck) return this.fail('YOU TOTALLED IT');
-      const [x, z] = this.cps[this.cp];
+      if (c.wreck) { this.fail('YOU TOTALLED IT'); return 0; }
+      const [x, z] = this.cps[this.cp], next = this.cps[this.cp + 1];
       this.goal = { x, z, r: 14 };
-      const mine = this.cp - Math.hypot(x - g.focus.x, z - g.focus.z) / 600, pos = 1 + this.racers.filter((r) => !r.c.wreck && r.cp - (r.cp < this.cps.length ? Math.hypot(this.cps[r.cp][0] - r.c.x, this.cps[r.cp][1] - r.c.z) / 600 : 0) > mine).length;
-      g.hud.objective = g.car === c ? `POSITION ${pos}/4   GATE ${this.cp + 1}/${this.cps.length}` : 'GET BACK IN THE STALLION';
+      if (next) g.hud.blips.push({ x: next[0], z: next[1], c: '#a8487c' });
+      for (const r of this.racers) if (!r.c.wreck) g.hud.blips.push({ x: r.c.x, z: r.c.z, c: CYAN });
+      const mine = this.cp - Math.hypot(x - g.focus.x, z - g.focus.z) / 600;
+      place = 1 + this.racers.filter((r) => !r.c.wreck && r.cp - (r.cp < this.cps.length ? Math.hypot(this.cps[r.cp][0] - r.c.x, this.cps[r.cp][1] - r.c.z) / 600 : 0) > mine).length;
+      g.hud.objective = g.car === c ? `POSITION ${place}/4   GATE ${this.cp + 1}/${this.cps.length}` : 'GET BACK IN THE ' + name;
       if (g.car === c && Math.hypot(x - c.x, z - c.z) < 15) { this.cp++; g.audio.cash(); g.nos = Math.min(1, g.nos + 0.2); }
-      if (this.racers.some((r) => r.cp >= this.cps.length)) return this.fail('SOMEBODY BEAT YOU');
       yield;
     }
+    this.lapT = g.traffic.time - t0;
     this.goal = null;
-    this.talk(['MOJITO', 'They are crying in the parking lot. Drinks on me.']);
+    return place;
   }
   private *cargo(): Step {
     const g = this.g, P = g.city.places;
@@ -310,12 +324,12 @@ export class Missions {
     g.give('rifle', 150);
     g.player.hp = 100;
     this.noHeat = true;
-    for (const s of [-2.5, 2.5]) { const h = new Human(p.x - 1, p.z + s, 0, { ...randomLook(), vest: [0.02, 0.02, 0.03], shirt: [0.7, 0.05, 0.35] }, 'ally', g.city); h.gun = 'smg'; h.hp = 320; g.ppl.push(h); }
+    for (const s of [-2.5, 2.5]) { const q = g.city.beside('mojito', s, 0.5), h = new Human(q.x, q.z, 0, { ...randomLook(), vest: [0.02, 0.02, 0.03], shirt: [0.7, 0.05, 0.35] }, 'ally', g.city); h.gun = 'smg'; h.hp = 320; g.ppl.push(h); }
     const W: GunId[][] = [['bat', 'bat', 'pistol', 'pistol'], ['smg', 'pistol', 'shotgun', 'bat', 'pistol'], ['rifle', 'smg', 'shotgun', 'smg', 'rifle', 'bat']];
     for (let n = 0; n < W.length; n++) {
       g.hud.banner(`WAVE ${n + 1} OF ${W.length}`, '', RED, 2);
       const men: Human[] = [], half = W[n].length >> 1, k = this.kerb('mojito');
-      [W[n].slice(0, half), W[n].slice(half)].forEach((gs, i) => { const s = i ? 1 : -1; const z = k.z + s * 46; this.carAt('suv', k.x, z, k.yaw + 0.5).paint = [0.6, 0.04, 0.03]; men.push(...this.crew(k.x - 3, z - s * 5, 3, 0xd8342a, gs, true)); });
+      [W[n].slice(0, half), W[n].slice(half)].forEach((gs, i) => { const a = g.city.net.ahead(k.x, k.z, k.yaw + (i ? Math.PI : 0), 46), b = g.city.net.ahead(k.x, k.z, k.yaw + (i ? Math.PI : 0), 40); this.carAt('suv', a.x, a.z, a.yaw + 0.5).paint = [0.6, 0.04, 0.03]; men.push(...this.crew(b.x, b.z, 3, 0xd8342a, gs, true)); });
       const t = g.traffic.time;
       while (men.some((h) => !h.dead && !h.gone)) {
         const live = men.filter((h) => !h.dead && !h.gone);
@@ -325,7 +339,7 @@ export class Missions {
         if (Math.hypot(p.x - g.focus.x, p.z - g.focus.z) > 110) return this.fail('YOU LEFT THE BAR');
         yield;
       }
-      if (n < W.length - 1) { g.drop(p.x - 1, p.z, 'health', 1); g.drop(p.x - 1, p.z + 1.4, 'gun', 1, 'rifle'); yield* this.wait(5); }
+      if (n < W.length - 1) { const q = g.city.beside('mojito', 1), w = g.city.beside('mojito', -1); g.drop(q.x, q.z, 'health', 1); g.drop(w.x, w.z, 'gun', 1, 'rifle'); yield* this.wait(5); }
     }
     this.talk(['MOJITO', 'Nobody drinks for free in here again. Except you.']);
   }
@@ -336,7 +350,7 @@ export class Missions {
     this.carAt('suv', k.x, k.z, k.yaw).paint = [0.02, 0.02, 0.03];
     g.armor = 100;
     for (const s of [-1.5, 1.5]) { const h = new Human(g.player.x + s, g.player.z + 1, 0, { ...randomLook(), shirt: [0.03, 0.03, 0.04], pants: [0.03, 0.03, 0.04], vest: [0.3, 0.05, 0.1] }, 'ally', g.city); h.gun = 'smg'; h.hp = 400; g.ppl.push(h); }
-    yield* this.reach(b.x, b.z, 5, 'DRIVE THE CREW TO THE BANK', undefined);
+    yield* this.reach(b.x, b.z, 9, 'DRIVE THE CREW TO THE BANK', undefined);
     if (!this.active) return;
     yield* this.reach(b.x, b.z, 4, 'GET OUT AND ROB THE BANK', 'foot');
     if (!this.active) return;
@@ -368,8 +382,8 @@ export class Missions {
   private *taxi(cab: Car): Step {
     const g = this.g;
     const spot = (min: number, max: number): { x: number; z: number } => {
-      for (let n = 0; n < 60; n++) { const i = (Math.random() * XS.length) | 0, j = (Math.random() * 7) | 0, p = { x: XS[i] + (i === 6 ? 1 : pick([-1, 1])) * (HW + 1.6), z: ZS[j] + rand(20, 70) }, d = Math.hypot(p.x - cab.x, p.z - cab.z); if (d > min && d < max) return p; }
-      return { x: XS[3] + HW + 1.6, z: ZS[3] + 40 };
+      for (let n = 0; n < 60; n++) { const e = pick(g.city.net.edges), q = g.city.net.at(e, rand(e.ta + 4, e.len - e.tb - 4)), o = pick([-1, 1]) * (e.hw + 1.6), p = { x: q.x - q.tz * o, z: q.z + q.tx * o }, d = Math.hypot(p.x - cab.x, p.z - cab.z); if (!e.fast && d > min && d < max) return p; }
+      return g.city.walkAt(0, 60);
     };
     g.hud.toast('TAXI SHIFT', 'T TO CLOCK OFF');
     for (;;) {
@@ -399,6 +413,8 @@ export class Missions {
       const pay = Math.round(d * 0.9 + clamp(g.hud.timer / T, 0, 1) * 160 + this.fares * 25);
       g.hud.timer = -1;
       this.fares++;
+      g.career.track('fare');
+      g.career.gain(20);
       h.hidden = false;
       h.x = b.x;
       h.z = b.z;
@@ -420,8 +436,9 @@ export class Missions {
       const [x, z] = this.cps[r.cp];
       if (Math.hypot(x - r.c.x, z - r.c.z) < 20) { r.cp++; continue; }
       // stay in the fight: leaders ease off, stragglers push
-      const lead = r.cp - this.cp;
-      g.traffic.follow(r.c, dt, r.pace + clamp(-lead * 5, -9, 9), false, { x, z });
+      const lead = r.cp - this.cp, n = this.cps[r.cp + 1], near = n && Math.hypot(x - r.c.x, z - r.c.z) < 48;
+      // look past a gate that is already lined up, so the exit is chosen before the junction
+      g.traffic.follow(r.c, dt, r.pace + clamp(-lead * 5, -9, 9), false, near ? { x: n[0], z: n[1] } : { x, z });
     }
   }
   /** crew members hop in and out with the player */

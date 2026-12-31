@@ -64,6 +64,8 @@ export interface MatOpt {
   car?: boolean;
   side?: THREE.Side;
   sway?: boolean;
+  /** people and cars: outlined and lifted off the background in post */
+  actor?: boolean;
 }
 
 export function worldMat(o: MatOpt = {}): THREE.MeshStandardMaterial {
@@ -104,7 +106,7 @@ float ln(float d, float w, float f){ return (1.0 - smoothstep(w, w + f, abs(d)))
   vec4 P = uTP[L];
   vec2 tuv = vT; bool isRoad = L == ${T.road}, isCross = L == ${T.cross};
   if (isRoad || isCross) tuv *= 0.25;
-  vec4 tx = texture(uTiles, vec3(tuv, float(L)));
+  vec4 tx = texture(uTiles, vec3(tuv, float(L)), 0.9); // softer mip: fine grain only reads as noise at this pixel size
   vec3 alb = tx.rgb;
   gRough = P.x; gMetal = P.y;
   if (isRoad || isCross) {
@@ -112,7 +114,7 @@ float ln(float d, float w, float f){ return (1.0 - smoothstep(w, w + f, abs(d)))
     float fu = fwidth(u) + 0.001;
     float worn = 0.62 + 0.5 * vn(vWP.xz * 1.7);
     alb *= 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.9, abs(abs(abs(u) - 3.6) - 1.65)));
-    alb *= 0.86 + 0.28 * vn(vWP.xz * 0.12);
+    alb *= 0.94 + 0.12 * vn(vWP.xz * 0.12);
     if (isRoad) {
       float y = max(ln(u - 0.17, 0.06, fu), ln(u + 0.17, 0.06, fu));
       float fv = fwidth(v) + 0.001;
@@ -163,11 +165,11 @@ float ln(float d, float w, float f){ return (1.0 - smoothstep(w, w + f, abs(d)))
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 reflectedLight.directDiffuse += material.diffuseColor * cityLight(vWP, inverseTransformDirection(normal, viewMatrix));`)
       // colour is multiplied inside the road branch, so road data stored in vertex colour never tints it
-      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyFog(gl_FragColor.rgb, vWP); gl_FragColor.a = gRef;');
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyFog(gl_FragColor.rgb, vWP); gl_FragColor.a = ' + (o.car || o.actor ? '-1.0' : 'gRef') + ';');
     // vertex colour must be applied before the tile block, not after
     s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '').replace('{\n  int L', 'diffuseColor.rgb *= vColor.rgb;\n{\n  int L');
   };
-  m.customProgramCacheKey = (): string => `w${o.car ? 1 : 0}${o.sway ? 1 : 0}`;
+  m.customProgramCacheKey = (): string => `w${o.car ? 1 : 0}${o.sway ? 1 : 0}${o.actor ? 1 : 0}`;
   return m;
 }
 

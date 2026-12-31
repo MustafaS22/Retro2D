@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { Car } from './cars';
-import { XS, ZS } from './city';
 import type { Game } from './game';
 import { Geo, hex } from './geo';
 import { U, worldMat } from './mats';
@@ -99,8 +98,8 @@ export class Police {
     h.cash = 0;
     return h;
   }
-  private car(x: number, z: number, yaw: number): Car {
-    const c = this.g.traffic.spawn('police', x, z, yaw, 'police');
+  private car(x: number, z: number, yaw: number, y = 0): Car {
+    const c = this.g.traffic.spawn('police', x, z, yaw, 'police', undefined, y);
     c.siren = true;
     c.tag = this.stars >= 4 && Math.random() < 0.6 ? 'swat' : 'cop';
     return c;
@@ -112,7 +111,7 @@ export class Police {
     c.throttle = 0;
     c.brake = 1;
     c.tag = '';
-    for (const q of swat ? [-1, 1, -1.8] : [-1, 1]) { const w = c.s.w + 0.6; this.officer(c.x + k * w * Math.sign(q) - s * (Math.abs(q) - 1) * 2, c.z - s * w * Math.sign(q) - k * (Math.abs(q) - 1) * 2, swat).yaw = c.yaw; }
+    for (const q of swat ? [-1, 1, -1.8] : [-1, 1]) { const w = c.s.w + 0.6, h = this.officer(c.x + k * w * Math.sign(q) - s * (Math.abs(q) - 1) * 2, c.z - s * w * Math.sign(q) - k * (Math.abs(q) - 1) * 2, swat); h.yaw = c.yaw; h.y = this.g.city.groundY(h.x, h.z, c.y + 0.5); }
   }
 
   update(dt: number): void {
@@ -124,7 +123,7 @@ export class Police {
     for (const p of g.ppl) if (p.role === 'cop' && !p.dead) { foot++; if (this.stars && !seen && !p.ragdoll && sees(p.x, p.y + 1.6, p.z, 50)) seen = true; }
     if (this.heli && !this.heli.dead && !seen && sees(this.heli.x, this.heli.y, this.heli.z, 75)) seen = true;
     if (seen) { this.unseen = 0; this.lastX = tx; this.lastZ = tz; } else this.unseen += dt;
-    if (this.stars && this.unseen > this.cool && !P.dead) { this.clear(); g.hud.toast('YOU LOST THEM', ''); }
+    if (this.stars && this.unseen > this.cool && !P.dead) { const n = this.stars; this.clear(); g.hud.toast('YOU LOST THEM', ''); g.career.track('escape', n); g.career.gain(n * 12); }
     if (!this.stars) this.heat = Math.max(0, this.heat - dt * 1.2);
 
     // reinforcements
@@ -133,17 +132,16 @@ export class Police {
     if (this.stars && this.cd < 0 && cars < want && foot < 12 && !P.dead) {
       this.cd = (cars ? rand(2, 4) : 1) - this.stars * 0.25;
       const s = g.traffic.roadSpot(55, 115, true, true);
-      if (s) { const c = this.car(s.x, s.z, s.yaw); c.vx = Math.sin(s.yaw) * 14; c.vz = Math.cos(s.yaw) * 14; }
+      if (s) { const c = this.car(s.x, s.z, s.yaw, s.y); c.vx = Math.sin(s.yaw) * 14; c.vz = Math.cos(s.yaw) * 14; }
     }
     // roadblock across the street ahead of a fast car
     this.block -= dt;
     if (this.stars >= 3 && g.car && spd > 14 && this.block < 0) {
-      const c = g.car, ax = Math.abs(c.vx) > Math.abs(c.vz), d = Math.sign(ax ? c.vx : c.vz), near = (a: number[], v: number): number => a.reduce((b, q) => (Math.abs(q - v) < Math.abs(b - v) ? q : b));
-      const x = ax ? c.x + d * 95 : near(XS, c.x), z = ax ? near(ZS, c.z) : c.z + d * 95;
-      if (g.city.onRoad(x, z) && Math.abs(ax ? c.z - z : c.x - x) < 9 && g.traffic.free(x, z, 9)) {
+      const c = g.car, a = g.city.net.ahead(c.x, c.z, Math.atan2(c.vx, c.vz), 95, c.y);
+      if (a.y < 0.5 && g.traffic.free(a.x, a.z, 9)) {
         this.block = 24;
         for (const o of [-3.6, 3.6]) {
-          const q = this.car(ax ? x : x + o, ax ? z + o : z, ax ? rand(-0.2, 0.2) : Math.PI / 2 + rand(-0.2, 0.2));
+          const q = this.car(a.x - Math.cos(a.yaw) * o, a.z + Math.sin(a.yaw) * o, a.yaw + Math.PI / 2 + rand(-0.2, 0.2));
           this.bail(q);
           q.siren = true;
         }
@@ -157,8 +155,8 @@ export class Police {
       if (c.burn > 0) { this.bail(c); continue; }
       const dx = this.lastX - c.x, dz = this.lastZ - c.z, d = Math.hypot(dx, dz);
       if (d > 210) { c.gone = true; continue; }
-      const los = d < 60 && g.city.col.clear(c.x, 1.2, c.z, this.lastX, 1.2, this.lastZ);
-      if (los || d < 14) {
+      const los = d < 60 && Math.abs(c.y - P.y) < 3 && g.city.col.clear(c.x, c.y + 1.2, c.z, this.lastX, P.y + 1.2, this.lastZ);
+      if (los || (d < 14 && Math.abs(c.y - P.y) < 3)) {
         g.traffic.relane(c);
         if (!g.car && d < 17) { if (c.speed < 5) this.bail(c); else { c.throttle = 0; c.brake = 1; c.steer = 0; } continue; }
         if (g.car && spd < 2.5 && d < 11) { c.ai.lz += dt; if (c.ai.lz > 0.7) { c.ai.lz = 0; this.bail(c); continue; } } else c.ai.lz = 0;

@@ -1,4 +1,5 @@
-import { XS, ZS, HW, PIER_Z } from './city';
+import { PIER_Z } from './city';
+import { MEDAL } from './career';
 import { GUNS } from './combat';
 import type { Game } from './game';
 import { BTNS } from './input';
@@ -8,12 +9,14 @@ import { clamp } from './util';
 const F = '0000000000 00005F0000 0007000700 147F147F14 242A7F2A12 2313086462 3649562050 0008070300 001C224100 0041221C00 2A1C7F1C2A 08083E0808 0080703000 0808080808 0000606000 2010080402 3E5149453E 00427F4000 7249494946 2141494D33 1814127F10 2745454539 3C4A494931 4121110907 3649494936 464949291E 0000140000 0040340000 0008142241 1414141414 0041221408 0201590906 3E415D594E 7C1211127C 7F49494936 3E41414122 7F4141413E 7F49494941 7F09090901 3E41415173 7F0808087F 00417F4100 2040413F01 7F08142241 7F40404040 7F021C027F 7F0408107F 3E4141413E 7F09090906 3E4151215E 7F09192946 2649494932 03017F0103 3F4040403F 1F2040201F 3F4038403F 6314081463 0304780403 6159494D43'
   .split(' ').map((g) => { const c = [0, 2, 4, 6, 8].map((i) => parseInt(g.slice(i, i + 2), 16)); while (c.length > 1 && c[c.length - 1] === 0) c.pop(); while (c.length > 1 && c[0] === 0) c.shift(); return c; });
 F[0] = [0, 0, 0];
-const INK = '#08060f', WHITE = '#ffffff', DIM = '#bdbacb', PINK = '#ff64ad', CYAN = '#4fe6dc', GOLD = '#ffe04a', RED = '#e8483a', GREEN = '#7cc650', NAVY = '#141d52', PURPLE = '#34125c';
+const INK = '#08060f', WHITE = '#ffffff', DIM = '#bdbacb', PINK = '#ff64ad', CYAN = '#4fe6dc', GOLD = '#ffe04a', RED = '#e8483a', GREEN = '#7cc650', PURPLE = '#34125c';
 
 export interface MenuItem { label: string; value?: string; act: (d: number) => void; off?: boolean }
 export interface Menu { title: string; items: MenuItem[]; sel: number; sub?: string; back?: () => void }
 
 /** everything 2D: drawn on a low-res canvas scaled with hard pixels, like the world behind it */
+export interface Result { title: string; head: string; m: number; rows: [string, string][]; best: boolean }
+
 export class Hud {
   readonly el = document.createElement('canvas');
   private c = this.el.getContext('2d')!;
@@ -31,6 +34,9 @@ export class Hud {
   private radio = 0;
   private cash = 0;
   prompt = '';
+  repT = 0;
+  private card: Result | null = null;
+  private cardT = 0;
   objective = '';
   timer = -1;
   mapOpen = false;
@@ -98,6 +104,7 @@ export class Hud {
   get talking(): boolean { return this.sub.t > 0; }
   hush(): void { this.sub.t = 0; }
   banner(a: string, b = '', c = WHITE, t = 4): void { this.ban = { a, b, t, c }; }
+  result(r: Result): void { this.card = r; this.cardT = 0; }
   station(): void { this.radio = 2.5; }
 
   // map -------------------------------------------------------------------
@@ -111,11 +118,32 @@ export class Hud {
       const s = city.surface(x, z);
       if (s !== 'water') r(x - 1, z - 1, x + 1, z + 1, s === 'grass' ? '#17462a' : s === 'sand' ? '#8a5630' : '#352d4a');
     }
-    for (const f of city.footprints) if (f.x1 - f.x0 > 3) r(f.x0, f.z0, f.x1, f.z1, f.h > 40 ? '#6d6685' : '#4d4566');
-    for (const x of XS) r(x - HW, ZS[0] - HW, x + HW, ZS[ZS.length - 1] + HW, '#9590a8');
-    for (const z of ZS) r(XS[0] - HW, z - HW, XS[XS.length - 1] + HW, z + HW, '#9590a8');
+    const at = (v: number): number => (v + 400) / 2;
+    for (const f of city.footprints) {
+      if (Math.max(f.hx, f.hz) < 1.5) continue;
+      const S = Math.sin(f.yaw), C = Math.cos(f.yaw);
+      c.fillStyle = f.h > 40 ? '#6d6685' : '#4d4566';
+      c.beginPath();
+      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) c.lineTo(at(f.x + a * f.hx * C + b * f.hz * S), at(f.z - a * f.hx * S + b * f.hz * C));
+      c.fill();
+    }
+    c.lineCap = c.lineJoin = 'round';
+    const line = (pts: [number, number][], w: number, col: string): void => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); for (const [x, z] of pts) c.lineTo(at(x), at(z)); c.stroke(); };
+    for (const e of city.net.roads) if (!e.fast) line(e.pts, e.hw * 0.95, '#9590a8');
+    for (const e of city.net.roads) if (e.fast) { line(e.pts, e.hw + 3, '#2a1f38'); line(e.pts, e.hw, '#e0a860'); }
     r(232, PIER_Z - 7, 335, PIER_Z + 7, '#b57c48');
     return m;
+  }
+  /** satnav: the way to the main objective, worked out twice a second while driving */
+  private route: [number, number][] = [];
+  private routeT = 0;
+  private drawRoute(c: CanvasRenderingContext2D, at: (x: number, z: number) => [number, number], w: number): void {
+    const g = this.g, b = this.blips.find((q) => q.big), now = performance.now();
+    if (!b) { this.route = []; return; }
+    if (now > this.routeT) { this.routeT = now + 450; this.route = Math.hypot(b.x - g.focus.x, b.z - g.focus.z) > 40 ? g.city.net.path(g.focus.x, g.focus.z, b.x, b.z, g.player.y) : []; }
+    if (this.route.length < 2) return;
+    c.lineCap = c.lineJoin = 'round';
+    for (const [k, col] of [[2, INK], [1, b.c]] as const) { c.strokeStyle = col; c.lineWidth = w * k; c.beginPath(); for (const [x, z] of this.route) c.lineTo(...at(x, z)); c.stroke(); }
   }
   private radar(): void {
     const g = this.g, c = this.c, R = 25, cx = R + 6, cy = this.H - R - 13, z = g.car ? 0.42 + clamp(g.car.speed / 60, 0, 1) * -0.14 : 0.55, yaw = g.mapYaw, f = g.focus;
@@ -132,6 +160,7 @@ export class Hud {
     c.rotate(yaw + Math.PI);
     c.scale(z * 2, z * 2);
     c.drawImage(this.map, -(f.x + 400) / 2, -(f.z + 400) / 2);
+    this.drawRoute(c, (x, y) => [(x - f.x) / 2, (y - f.z) / 2], 1.4 / z);
     c.restore();
     const put = (x: number, zz: number, edge: boolean): [number, number] | null => {
       const dx = (x - f.x) * z, dz = (zz - f.z) * z, a = yaw + Math.PI, px = dx * Math.cos(a) - dz * Math.sin(a), py = dx * Math.sin(a) + dz * Math.cos(a), d = Math.hypot(px, py), m = R - 2;
@@ -161,8 +190,9 @@ export class Hud {
     c.imageSmoothingEnabled = false;
     c.drawImage(this.map, x0, y0, S, S);
     const at = (x: number, z: number): [number, number] => [Math.round(x0 + (x + 400) * q), Math.round(y0 + (z + 400) * q)];
+    this.drawRoute(c, at, 1.5);
     const P = g.city.places;
-    const L: [number, number, string, string][] = [['guns', 'GUNS', GOLD], ['guns2', 'GUNS', GOLD], ['spray', 'SPRAY', CYAN], ['safe', 'HOME', GREEN]].filter(([k]) => P[k]).map(([k, n, col]) => [P[k].x, P[k].z, n, col]);
+    const L: [number, number, string, string][] = [['guns', 'GUNS', GOLD], ['guns2', 'GUNS', GOLD], ['spray', 'SPRAY', CYAN], ['safe', 'HOME', GREEN], ['cars', 'CARS', '#b888ff']].filter(([k]) => P[k]).map(([k, n, col]) => [P[k].x, P[k].z, n, col]);
     for (const [x, z, n, col] of L) { const [a, b] = at(x, z); this.rect(a - 2, b - 2, 5, 5, INK); this.rect(a - 1, b - 1, 3, 3, col); this.text(n, n === 'HOME' ? a - 2 : a + 4, n === 'HOME' ? b + 5 : b - 3, col); }
     for (const b of this.blips) { const [x, y] = at(b.x, b.z); this.rect(x - 3, y - 3, 7, 7, INK); this.rect(x - 2, y - 2, 5, 5, b.c); if (b.label) this.text(b.label, x + 5, y - 3, b.c); }
     const [px, py] = at(g.focus.x, g.focus.z);
@@ -175,12 +205,12 @@ export class Hud {
   draw(dt: number): void {
     const g = this.g, { c, W, H } = this;
     c.clearRect(0, 0, W, H);
-    this.hitT -= dt; this.ban.t -= dt; this.areaT -= dt; this.radio -= dt;
+    this.hitT -= dt; if (!this.card) this.ban.t -= dt; this.areaT -= dt; this.radio -= dt;
     if (!g.paused) this.sub.t -= dt;
     this.starPulse = Math.max(0, this.starPulse - dt);
     this.cash += (g.cash - this.cash) * Math.min(1, dt * 9);
     if (Math.abs(g.cash - this.cash) < 1) this.cash = g.cash;
-    for (const t of this.toasts) t.t -= dt;
+    if (!this.card) for (const t of this.toasts) t.t -= dt;
     this.toasts = this.toasts.filter((t) => t.t > 0);
     if (g.mode === 'title') { this.title(); this.drawMenu(); return; }
     const a = g.city.areaName(g.focus.x, g.focus.z);
@@ -220,21 +250,56 @@ export class Hud {
     if (this.objective) for (const l of this.wrap(this.objective, Math.min(150, W * 0.5))) { this.text(l, 6, oy, WHITE); oy += 10; }
     if (this.timer >= 0) { const m = Math.floor(this.timer / 60), s = Math.floor(this.timer % 60); this.text(`${m}:${String(s).padStart(2, '0')}`, 6, oy + 1, this.timer < 10 ? RED : GOLD, 0, 2); oy += 20; }
     this.waypoint();
-    this.toasts.forEach((t, i) => { const w = Math.max(this.width(t.a.toUpperCase()), this.width(t.b.toUpperCase())) + 10, x = W / 2 - w / 2, ty = 30 + i * 22 - clamp(t.t - 3, 0, 0.2) * 40; this.rect(x, ty, w, t.b ? 20 : 11, '#08060fc0'); this.rect(x, ty, 2, t.b ? 20 : 11, PINK); this.text(t.a, W / 2 + 1, ty + 2, WHITE, 0.5); if (t.b) this.text(t.b, W / 2 + 1, ty + 11, GOLD, 0.5); });
+    if (!this.card) this.toasts.forEach((t, i) => { const w = Math.max(this.width(t.a.toUpperCase()), this.width(t.b.toUpperCase())) + 10, x = W / 2 - w / 2, ty = 30 + i * 22 - clamp(t.t - 3, 0, 0.2) * 40; this.rect(x, ty, w, t.b ? 20 : 11, '#08060fc0'); this.rect(x, ty, 2, t.b ? 20 : 11, PINK); this.text(t.a, W / 2 + 1, ty + 2, WHITE, 0.5); if (t.b) this.text(t.b, W / 2 + 1, ty + 11, GOLD, 0.5); });
     if (this.sub.t > 0) {
       const L = this.wrap(this.sub.text, Math.min(200, W - 20)), y0 = H - 16 - L.length * 10;
       if (this.sub.who) this.text(this.sub.who, W / 2, y0 - 11, PINK, 0.5);
       L.forEach((l, i) => this.text(l, W / 2, y0 + i * 10, WHITE, 0.5));
-    } else if (this.prompt) { const w = this.width(this.prompt.toUpperCase()) + 10; this.rect(W / 2 - w / 2, H - 34, w, 12, '#08060fb0'); this.text(this.prompt, W / 2, H - 32, GOLD, 0.5); }
+    } else if (this.prompt) { const say = g.input.touch ? this.prompt.replace(/^T /, 'START ').replace(/^F /, 'CAR ') : this.prompt, w = this.width(say.toUpperCase()) + 10; this.rect(W / 2 - w / 2, H - 40, w, 12, '#08060fb0'); this.text(say, W / 2, H - 38, GOLD, 0.5); }
+    g.input.canJob = this.prompt.startsWith('T ');
     if (g.input.touch && !g.paused) this.touch();
-    if (this.ban.t > 0) {
+    if (this.ban.t > 0 && !this.card) {
       const y2 = H * 0.36;
       this.rect(0, y2 - 6, W, this.ban.b ? 36 : 26, '#08060fa8');
       this.text(this.ban.a, W / 2, y2, this.ban.c, 0.5, this.width(this.ban.a, 2) > W - 10 ? 1 : 2);
       if (this.ban.b) this.text(this.ban.b, W / 2, y2 + 20, GOLD, 0.5);
     }
+    this.repBar(dt);
+    if (this.card && !this.menu && !this.mapOpen) this.drawCard(dt);
     if (this.mapOpen) this.fullMap();
     this.drawMenu();
+  }
+  /** level and progress, shown for a moment whenever it moves */
+  private repBar(dt: number): void {
+    this.repT -= dt;
+    const { level, at, need } = this.g.career.rank;
+    if (this.repT <= 0 && !this.g.paused) return;
+    const x = 64, y = this.H - 23;
+    this.text('LV ' + level, x, y, CYAN);
+    this.bar(x + 30, y + 2, 44, 3, at / need, CYAN);
+  }
+  private medal(x: number, y: number, m: number, r = 11): void {
+    if (!m) return;
+    this.rect(x - 6, y - r - 9, 5, 12, '#ff64ad');
+    this.rect(x + 2, y - r - 9, 5, 12, '#4fe6dc');
+    this.disc(x, y, r + 1, INK);
+    this.disc(x, y, r, MEDAL[m]);
+    this.disc(x, y, r - 3, ['', '#a85e2e', '#98a2b4', '#e8a820'][m]);
+    this.star(x - 2, y - 2, WHITE);
+  }
+  /** result card: slides in, counts up line by line, leaves by itself */
+  private drawCard(dt: number): void {
+    const k = this.card!, { W, H } = this, t = (this.cardT += dt), n = k.rows.length, w = 166, h = 46 + n * 11, out = clamp((t - 6.5) * 4, 0, 1), inn = clamp(t * 4, 0, 1), e = 1 - (1 - inn) * (1 - inn);
+    if (out >= 1) { this.card = null; return; }
+    const x = Math.round((W - w) / 2), y = Math.round(H * 0.2 - (1 - e) * (H * 0.2 + h) - out * out * (H * 0.2 + h));
+    this.rect(x - 1, y - 1, w + 2, h + 2, k.m ? MEDAL[k.m] : PINK);
+    this.rect(x, y, w, h, '#141022');
+    this.rect(x, y, w, 13, PURPLE);
+    this.text(k.title, x + 6, y + 3, CYAN);
+    this.text(k.head, x + 6, y + 19, WHITE, 0, this.width(k.head, 2) < w - (k.m ? 44 : 10) ? 2 : 1);
+    k.rows.forEach(([a, b], i) => { if (t < 0.35 + i * 0.16) return; const ry = y + 40 + i * 11; this.text(a, x + 6, ry, DIM); this.text(b, x + (k.m ? 104 : w - 6), ry, a === 'PAID' || a === 'PRIZE' ? GOLD : WHITE, 1); });
+    if (k.m && t > 0.5) this.medal(x + w - 29, y + 38 - Math.round(Math.max(0, 0.8 - t) * 60), k.m);
+    if (k.best && t > 0.9 && Math.sin(t * 9) > -0.5) this.text('NEW BEST', x + w - 5, y + h - 12, PINK, 1);
   }
   private crosshair(): void {
     const g = this.g, x = this.W >> 1, y = this.H >> 1;
@@ -268,7 +333,7 @@ export class Hud {
     const g = this.g, d = this.W / innerWidth, st = g.input.stick, on = new Set(g.input.held.values());
     if (st) { this.ring(st.x * d, st.y * d, 52 * d, DIM); this.disc(Math.round((st.x + st.dx * 40) * d), Math.round((st.y + st.dy * 40) * d), Math.round(14 * d), WHITE); }
     for (const b of BTNS) {
-      if ((b.car && !g.car) || (b.foot && g.car)) continue;
+      if ((b.car && !g.car) || (b.foot && g.car) || (b.id === 'job' && !g.input.canJob)) continue;
       const x = (innerWidth - b.x) * d, y = (b.y < 0 ? -b.y : innerHeight - b.y) * d;
       this.ring(x, y, b.r * d, on.has(b.id) ? PINK : DIM);
       this.text(b.label, x, y - 3, on.has(b.id) ? PINK : WHITE, 0.5);
@@ -277,31 +342,61 @@ export class Hud {
   private ring(x: number, y: number, r: number, col: string): void { const n = Math.ceil(r * 5); for (let i = 0; i < n; i++) this.rect(x + Math.cos((i / n) * 6.283) * r, y + Math.sin((i / n) * 6.283) * r, 1, 1, col); }
 
   private title(): void {
-    const { W, H } = this, y = Math.round(H * 0.045), a = 'RETRO', b = 'CITY', s = 4;
-    for (let i = 0; i < 40; i++) this.rect(0, H - 40 + i, W, 1, `rgba(8,6,15,${i / 60})`);
-    for (const [o, col] of [[3, PURPLE], [2, '#a81c6c'], [0, PINK]] as const) this.text(a, W / 2 - 24 + o, y + o, col, 0.5, s);
-    for (const [o, col] of [[3, NAVY], [2, '#128088'], [0, CYAN]] as const) this.text(b, W / 2 + 24 + o, y + 8 * s - 1 + o, col, 0.5, s);
+    const { W, H } = this, x = 14, s = H < 200 ? 4 : 5, y = Math.round(H * 0.06), t = performance.now() / 1000;
+    // dark falls off toward the city so the menu always reads
+    const cw = Math.ceil(W / 40);
+    for (let i = 0; i < 24; i++) this.rect(i * cw, 0, cw, H, `rgba(8,6,15,${(0.72 * (1 - i / 24)).toFixed(2)})`);
+    // striped sun behind the name
+    const r = 7 * s, cx = x + 25 * s, cy = y + 8 * s;
+    for (let i = -r; i < r; i++) {
+      const k = (i + r) / (2 * r);
+      if (k > 0.45 && (i + r + Math.floor(t * 3)) % 6 < Math.round((k - 0.4) * 5)) continue;
+      const w = Math.round(Math.sqrt(r * r - i * i));
+      this.rect(cx - w, cy + i, w * 2, 1, k < 0.25 ? '#ffe04a' : k < 0.45 ? '#ffb13a' : k < 0.62 ? '#ff8246' : k < 0.8 ? '#f0508c' : '#b43aa0');
+    }
+    const word = (a: string, wx: number, wy: number, lo: string, hi: string, sh: string): void => {
+      for (let o = s - 1; o > 0; o--) this.text(a, wx + o, wy + o, o === s - 1 ? INK : sh, 0, s);
+      this.text(a, wx, wy, lo, 0, s);
+      // light upper half gives the letters a chrome split
+      const c = this.c;
+      c.save();
+      c.beginPath();
+      c.rect(0, wy, W, Math.round(s * 3.5));
+      c.clip();
+      this.text(a, wx, wy, hi, 0, s);
+      c.restore();
+    };
+    word('RETRO', x, y, PINK, '#ffb0d4', '#7a1452');
+    word('CITY', x + 5 * s, y + 8 * s + 2, CYAN, '#c8fff8', '#0e5a66');
   }
 
+  /** where the open menu sits; drawing and clicking share it */
+  private frame(m: Menu): { x: number; y: number; w: number; h: number; iy: number; bare: boolean } {
+    const { W, H } = this, bare = m.title === 'MAIN MENU', n = m.items.length;
+    if (bare) { const h = n * 13, y = Math.round(H - h - H * 0.06); return { x: 8, y, w: 128, h, iy: y + 3, bare }; }
+    const w = Math.min(190, W - 16), h = n * 13 + 19 + (m.sub ? 11 : 0), x = Math.round((W - w) / 2), y = Math.round((H - h) / 2);
+    return { x, y, w, h, iy: y + 18 + (m.sub ? 11 : 0), bare };
+  }
   drawMenu(): void {
     const m = this.menu, g = this.g, { W, H } = this;
     if (!m) return;
-    const title = g.mode === 'title', w = Math.min(190, W - 16), h = m.items.length * 13 + 19 + (m.sub ? 11 : 0), x = Math.round((W - w) / 2), y = Math.round(title ? Math.max(H > 240 ? H * 0.4 : 0, H - h - 5) : (H - h) / 2);
-    if (!title) this.rect(0, 0, W, H, '#08060f90');
-    this.rect(x - 1, y - 1, w + 2, h + 2, PINK);
-    this.rect(x, y, w, h, '#141022');
-    this.rect(x, y, w, 13, PURPLE);
-    this.text(m.title, W / 2, y + 3, CYAN, 0.5);
-    let iy = y + 18;
-    if (m.sub) { this.text(m.sub, W / 2, iy, GOLD, 0.5); iy += 11; }
+    const { x, y, w, h, iy, bare } = this.frame(m);
+    if (!bare) {
+      this.rect(0, 0, W, H, '#08060f90');
+      this.rect(x - 1, y - 1, w + 2, h + 2, PINK);
+      this.rect(x, y, w, h, '#141022');
+      this.rect(x, y, w, 13, PURPLE);
+      this.text(m.title, W / 2, y + 3, CYAN, 0.5);
+      if (m.sub) this.text(m.sub, W / 2, y + 17, GOLD, 0.5);
+    }
     const f = this.W / innerWidth, px = g.input.px * f, py = g.input.py * f;
     m.items.forEach((it, i) => {
       const r = iy + i * 13, over = px > x && px < x + w && py >= r - 3 && py < r + 10;
       if (over && this.moved) m.sel = i;
       const on = m.sel === i;
-      if (on) this.rect(x + 3, r - 3, w - 6, 13, '#6b1250');
-      this.text(it.label, x + 9, r, it.off ? '#6d6685' : on ? WHITE : DIM);
-      if (it.value !== undefined) this.text(it.value, x + w - 9, r, it.off ? '#6d6685' : on ? GOLD : DIM, 1);
+      if (on) this.rect(x + (bare ? 0 : 3), r - 3, w - (bare ? 0 : 6), 13, bare ? PINK : '#6b1250');
+      this.text(it.label, x + (bare ? 6 : 9), r, it.off ? '#6d6685' : on ? WHITE : bare ? WHITE : DIM);
+      if (it.value !== undefined) this.text(it.value, x + w - (bare ? 6 : 9), r, it.off ? '#6d6685' : on ? GOLD : DIM, 1);
     });
   }
   private lx = 0;
@@ -319,8 +414,8 @@ export class Hud {
     const go = (d: number): void => { const it = m.items[m.sel]; if (it && !it.off) { this.g.audio.ui(); it.act(d); } else this.g.audio.click(); };
     if (i.hit('left')) { if (m.items[m.sel].value !== undefined) go(-1); } else if (i.hit('right')) { if (m.items[m.sel].value !== undefined) go(1); } else if (i.hit('ok') || i.hit('enter')) go(1);
     else if (i.click) {
-      const title = this.g.mode === 'title', W = this.W, w = Math.min(190, W - 16), h = n * 13 + 19 + (m.sub ? 11 : 0), x = (W - w) / 2, y = Math.round(title ? Math.max(this.H > 240 ? this.H * 0.4 : 0, this.H - h - 5) : (this.H - h) / 2) + 18 + (m.sub ? 11 : 0), f = W / innerWidth, r = Math.floor((i.py * f - y + 3) / 13);
-      if (i.px * f > x && i.px * f < x + w && r >= 0 && r < n) { m.sel = r; go(1); }
+      const b = this.frame(m), f = this.W / innerWidth, r = Math.floor((i.py * f - b.iy + 3) / 13);
+      if (i.px * f > b.x && i.px * f < b.x + b.w && r >= 0 && r < n) { m.sel = r; go(1); }
     } else if (i.hit('pause')) m.back?.();
     i.click = false;
   }

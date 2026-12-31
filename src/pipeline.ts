@@ -94,7 +94,12 @@ void main(){
   float e = step(0.6, (zf - dist) / (0.22 + dist * 0.055)) * step(dist, 60.0) * uInk;
   vec3 nc = cross(vpos(vU + vec2(h.x, 0.0)) - p, vpos(vU + vec2(0.0, h.y)) - p), nd = cross(p - vpos(vU - vec2(h.x, 0.0)), p - vpos(vU - vec2(0.0, h.y)));
   float cr = step(dot(normalize(nc), normalize(nd)), 0.72) * step(dist, 26.0) * (1.0 - e) * uInk;
-  col *= (1.0 - 0.72 * e) * (1.0 - 0.28 * cr);
+  // people and cars are marked with alpha -1: lift them, and ring them with a solid line
+  float act = step(c.a, -0.5), ring = 0.0;
+  if (act < 0.5) for (int i = 0; i < 4; i++) { vec2 o = i == 0 ? vec2(h.x, 0.0) : i == 1 ? vec2(-h.x, 0.0) : i == 2 ? vec2(0.0, h.y) : vec2(0.0, -h.y); float nd2 = -vpos(vU + o).z; if (texture2D(tCol, vU + o).a < -0.5 && nd2 < dist + 0.3 && nd2 < 55.0) ring = 1.0; }
+  e *= 1.0 - act; cr *= 1.0 - act * 0.5;
+  col *= mix(1.0, 1.28, act * smoothstep(60.0, 20.0, dist));
+  col *= (1.0 - 0.6 * e) * (1.0 - 0.22 * cr);
   float refl = c.a;
   if (refl > 0.02 && dist < 220.0) {
     vec3 wp = (uVInv * vec4(p, 1.0)).xyz;
@@ -105,7 +110,7 @@ void main(){
     float fr = refl * mix(0.35, 1.0, pow(1.0 - max(dot(-v, n), 0.0), 3.0));
     vec3 vd = (uV * vec4(rd, 0.0)).xyz;
     float jit = bayer(gl_FragCoord.xy), t = 0.25 + dist * 0.015; vec3 hit = vec3(0.0); float ok = 0.0;
-    float st = 0.35 + dist * 0.03; t += st * jit;
+    float st = 0.35 + dist * 0.03; t += st * (0.3 + jit * 0.4);
     for (int i = 0; i < 26; i++) {
       vec3 q = p + vd * t; vec4 s = uP * vec4(q, 1.0); vec2 u = s.xy / s.w * 0.5 + 0.5;
       if (s.w < 0.1 || u.x < 0.0 || u.x > 1.0 || u.y > 1.0 || u.y < 0.0) break;
@@ -118,7 +123,8 @@ void main(){
     vec3 sky = skyCol(rd) * 0.85;
     col = mix(col, mix(sky, min(hit, vec3(6.0)), ok), clamp(fr, 0.0, 0.92));
   }
-  gl_FragColor = vec4(col, 1.0);
+  col = mix(col, vec3(0.004, 0.003, 0.010), ring);
+  gl_FragColor = vec4(col, step(900.0, dist));
 }`, { ...D, ...pickU(...SKY_U), tCol: { value: null }, tAO: { value: null }, uVInv: { value: new THREE.Matrix4() }, uV: { value: new THREE.Matrix4() }, uInk: { value: 1 } });
     this.mDown = mk(`uniform sampler2D t; uniform vec2 h; uniform float first;
 void main(){ vec3 c = vec3(0.0); 
@@ -137,7 +143,7 @@ float bayer(vec2 p){ vec2 q = mod(floor(p), 4.0); float a = mod(q.x, 2.0), b = m
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main(){
   vec2 px = floor(vU * uRes); vec2 u = (px + 0.5) / uRes; vec2 q = u - 0.5; float r2 = dot(q, q);
-  vec3 c = texture2D(tCol, u).rgb;
+  vec3 c = texture2D(tCol, u).rgb; float sky = texture2D(tCol, u).a;
   // radial smear at the edges when moving very fast
   if (uSpeed > 0.01) { vec3 s = c; for (int i = 1; i < 6; i++) s += texture2D(tCol, u - q * r2 * uSpeed * float(i) * 0.055).rgb; c = s / 6.0; }
   c += texture2D(tBloom, u).rgb * 0.5;
@@ -155,7 +161,7 @@ void main(){
   float b = bayer(px) - 0.5;
   if (uPal > 0.5) {
     // nearest palette entry in a luma-weighted space, with an ordered dither pushing between neighbours
-    vec3 t = clamp(c + b * 0.05, 0.0, 1.0); float best = 9.0; vec3 o = t;
+    vec3 t = clamp(c + b * mix(0.014, 0.045, sky), 0.0, 1.0); float best = 9.0; vec3 o = t;
     for (int i = 0; i < NPAL; i++) { vec3 d = t - uPalC[i]; float m = dot(d * d, vec3(0.9, 1.5, 0.7)); float ld = dot(d, vec3(0.3, 0.59, 0.11)); m += ld * ld * 1.6; if (m < best) { best = m; o = uPalC[i]; } }
     c = o;
   } else c = floor(c * 11.0 + b + 0.5) / 11.0;

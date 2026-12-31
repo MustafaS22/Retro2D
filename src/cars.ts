@@ -12,7 +12,7 @@ const DARK = hex(0x16171c), TYRE = hex(0x1a1a1e), CHROME = hex(0xc8ccd4);
 
 export type CarType = 'sedan' | 'sports' | 'muscle' | 'suv' | 'van' | 'truck' | 'taxi' | 'police' | 'hatch' | 'super';
 
-interface Spec {
+export interface Spec {
   name: string;
   /** half width, belt height, roof height, ground clearance */
   w: number; belt: number; roof: number; clr: number;
@@ -30,7 +30,7 @@ export const SPEC: Record<CarType, Spec> = {
   sports: { name: 'Banshee R', w: 0.97, belt: 0.78, roof: 1.2, clr: 0.17, z0: -2.15, z1: 2.3, wr: -1.32, wf: 1.42, r: 0.35, cab: [-1.35, 0.75, -0.75, -0.05], tuck: 0.24, hood: 0.6, tail: 0.8, top: 56, acc: 17, grip: 11, mass: 1.2, hp: 850, value: 3200 },
   super: { name: 'Venom GT', w: 1.02, belt: 0.72, roof: 1.1, clr: 0.14, z0: -2.2, z1: 2.35, wr: -1.35, wf: 1.45, r: 0.36, cab: [-1.5, 1.1, -0.55, 0.15], tuck: 0.3, hood: 0.5, tail: 0.84, top: 66, acc: 21, grip: 12.5, mass: 1.2, hp: 850, value: 6500 },
   muscle: { name: 'Stallion 71', w: 0.98, belt: 0.88, roof: 1.33, clr: 0.22, z0: -2.45, z1: 2.55, wr: -1.42, wf: 1.62, r: 0.36, cab: [-1.65, 0.55, -0.9, -0.15], tuck: 0.2, hood: 0.8, tail: 0.86, top: 50, acc: 16, grip: 7.6, mass: 1.5, hp: 1000, value: 2200 },
-  suv: { name: 'Patrón', w: 1.02, belt: 1.12, roof: 1.84, clr: 0.36, z0: -2.35, z1: 2.4, wr: -1.42, wf: 1.48, r: 0.42, cab: [-2.25, 1.15, -2.0, 0.55], tuck: 0.14, hood: 1.04, tail: 1.1, top: 42, acc: 11.5, grip: 8.5, mass: 2, hp: 1300, value: 1700 },
+  suv: { name: 'Patron', w: 1.02, belt: 1.12, roof: 1.84, clr: 0.36, z0: -2.35, z1: 2.4, wr: -1.42, wf: 1.48, r: 0.42, cab: [-2.25, 1.15, -2.0, 0.55], tuck: 0.14, hood: 1.04, tail: 1.1, top: 42, acc: 11.5, grip: 8.5, mass: 2, hp: 1300, value: 1700 },
   van: { name: 'Hauler', w: 1.02, belt: 1.15, roof: 2.15, clr: 0.32, z0: -2.6, z1: 2.5, wr: -1.6, wf: 1.6, r: 0.38, cab: [-2.55, 1.95, -2.5, 1.2], tuck: 0.08, hood: 1.0, tail: 1.15, top: 35, acc: 8.5, grip: 7.5, mass: 2.3, hp: 1200, value: 800 },
   truck: { name: 'Mule', w: 1.18, belt: 1.3, roof: 2.3, clr: 0.45, z0: -3.7, z1: 3.3, wr: -2.2, wf: 2.2, r: 0.5, cab: [1.2, 2.9, 1.3, 2.4], tuck: 0.08, hood: 1.25, tail: 1.0, top: 30, acc: 7, grip: 7, mass: 4, hp: 2000, value: 1100 },
   taxi: { name: 'Sunny Cab', w: 0.94, belt: 0.94, roof: 1.48, clr: 0.24, z0: -2.45, z1: 2.4, wr: -1.45, wf: 1.45, r: 0.34, cab: [-1.75, 1.05, -1.1, 0.35], tuck: 0.18, hood: 0.82, tail: 0.9, top: 41, acc: 11, grip: 9, mass: 1.4, hp: 1000, value: 700 },
@@ -203,6 +203,9 @@ export class Car {
   ai = { ax: 0, dir: 1, i: 0, j: 0, lane: 1.9, turn: 0, stuck: 0, panic: 0, rev: 0, cruise: 11, lx: 0, lz: 0 };
   occupied = false;
   tag = '';
+  /** garage entry when the player owns it, and its nitro parts */
+  own: import('./career').Owned | null = null;
+  nos = 0;
   lastHitBy = '';
   shake = 0;
   private skidL = 0;
@@ -219,7 +222,7 @@ export class Car {
   step(dt: number, city: City, fx: FX, near: boolean): number {
     const s = this.s, sn = Math.sin(this.yaw), cs = Math.cos(this.yaw);
     let f = this.vx * sn + this.vz * cs, l = this.vx * cs - this.vz * sn;
-    const surf = city.surface(this.x, this.z), rough = surf === 'grass' || surf === 'sand', wet = U.uWet.value;
+    const surf = city.surface(this.x, this.z, this.y), rough = surf === 'grass' || surf === 'sand', wet = U.uWet.value;
     let impact = 0;
     if (!this.air) {
       const top = s.top * (rough ? 0.6 : 1) * (this.boost > 0 ? 1.25 : 1), pw = this.wreck ? 0 : s.acc * (this.boost > 0 ? 1.7 : 1) * (this.hp < s.hp * 0.25 ? 0.7 : 1);
