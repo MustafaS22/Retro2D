@@ -2,11 +2,12 @@ import { PAINTS, SPEC, type CarType } from './cars';
 import { PIER_Z } from './city';
 import { MEDAL } from './career';
 import { GUNS } from './combat';
-import type { Game } from './game';
+import { OPT, type Game } from './game';
 import type { Col } from './geo';
 import { carIcon, gunIcon, portrait } from './icons';
 import { BTNS } from './input';
 import type { GunId } from './people';
+import { logo, logoWidth, type Logo } from './logo';
 import { C, Pen } from './pixel';
 import { clamp } from './util';
 
@@ -305,11 +306,13 @@ export class Hud extends Pen {
     L.forEach((l, i) => this.flat(l, x + fw + 7, ty + i * 10));
   }
   private headline(): void {
-    const { W, H, ban } = this, sc = [4, 3, 2].find((q) => this.width(ban.a, q, 'big') < W - 30) ?? 1, h = 7 * sc + (ban.b ? 27 : 14), y = Math.round(H * 0.3), inn = 1 - clamp(ban.age * 5, 0, 1), out = 1 - clamp(ban.t * 6, 0, 1), dx = Math.round((-inn * inn * inn + out * out) * W);
+    // the opening banner carries the logo itself
+    const { W, H, ban } = this, own = ban.a === 'ROISTO', lh = Math.round(Math.min(H * 0.17, W * 0.15)), sc = [4, 3, 2].find((q) => this.width(ban.a, q, 'big') < W - 30) ?? 1, th = own ? Math.round(lh * 1.13) + 3 : 7 * sc, h = th + (ban.b ? 27 : 14), y = Math.round(H * 0.3), inn = 1 - clamp(ban.age * 5, 0, 1), out = 1 - clamp(ban.t * 6, 0, 1), dx = Math.round((-inn * inn * inn + out * out) * W);
     this.slab(dx - 20, y - 8, W + 40, h, '#08060fc0', 0);
     this.rect(dx - 20, y - 8, W + 40, 1, ban.c); this.rect(-dx - 20, y - 9 + h, W + 40, 1, ban.c);
-    this.big(ban.a, W / 2 - 4 + dx, y, sc, ban.c === C.white ? C.white : '#ffffff', ban.c, 0.5);
-    if (ban.b) this.text(ban.b, W / 2 - dx, y + 7 * sc + 6, C.gold, 0.5);
+    if (own) this.wordmark(Math.round((W - logoWidth(lh)) / 2) + dx, y - 2, lh);
+    else this.big(ban.a, W / 2 - 4 + dx, y, sc, C.white, ban.c, 0.5);
+    if (ban.b) this.text(ban.b, W / 2 - dx, y + th + 6, C.gold, 0.5);
   }
   private medal(x: number, y: number, m: number, r = 11): void {
     if (!m) return;
@@ -372,33 +375,32 @@ export class Hud extends Pen {
   }
 
   private title(): void {
-    const { W, H } = this, x = 14, s = H < 200 ? 6 : 7, y = Math.round(H * 0.06), t = performance.now() / 1000;
+    const { W, H } = this, x = 12, y = Math.round(H * 0.06);
     // dark falls off toward the city so the menu always reads
     const cw = Math.ceil(W / 40);
     for (let i = 0; i < 24; i++) this.rect(i * cw, 0, cw, H, `rgba(8,6,15,${(0.72 * (1 - i / 24)).toFixed(2)})`);
-    // striped sun behind the name
-    const r = 6 * s, cx = x + 27 * s, cy = y + 6 * s;
-    for (let i = -r; i < r; i++) {
-      const k = (i + r) / (2 * r);
-      if (k > 0.45 && (i + r + Math.floor(t * 3)) % 6 < Math.round((k - 0.4) * 5)) continue;
-      const w = Math.round(Math.sqrt(r * r - i * i));
-      this.rect(cx - w, cy + i, w * 2, 1, k < 0.25 ? '#ffe04a' : k < 0.45 ? '#ffb13a' : k < 0.62 ? '#ff8246' : k < 0.8 ? '#f0508c' : '#b43aa0');
-    }
-    const word = (a: string, wx: number, wy: number, lo: string, hi: string, sh: string): void => {
-      for (let o = s - 1; o > 0; o--) this.text(a, wx + o, wy + o, o === s - 1 ? C.ink : sh, 0, s);
-      this.text(a, wx, wy, lo, 0, s);
-      // light upper half gives the letters a chrome split
-      const { c } = this;
-      c.save();
-      c.beginPath();
-      c.rect(0, wy, W, Math.round(s * 3.5));
-      c.clip();
-      this.text(a, wx, wy, hi, 0, s);
-      c.restore();
-    };
-    word('ROISTO', x, y, C.pink, '#ffb0d4', '#7a1452');
-    this.text('EVERYBODY WANTS A PIECE', x + 2, y + 9 * s, C.cyan);
+    const l = this.wordmark(x, y, Math.round(Math.min(H * 0.24, W * 0.16))), ty = y + l.h + 3;
+    this.slab(x + 2, ty, this.width('EVERYBODY WANTS A PIECE') + 16, 13, C.ink, 4);
+    this.slab(x + 3, ty + 1, this.width('EVERYBODY WANTS A PIECE') + 14, 11, C.cyan, 3);
+    this.flat('EVERYBODY WANTS A PIECE', x + 12, ty + 3, C.ink);
   }
+  /** the logo, with a glint running over the letters now and then */
+  private wordmark(x: number, y: number, h: number): Logo {
+    const l = logo(h), { c } = this, g = (performance.now() / 1000) % 6;
+    c.drawImage(l.art, x, y);
+    if (g < 0.9 && OPT.flash) {
+      const q = this.shine.getContext('2d')!, at = (g / 0.9) * (l.w + h) - h * 0.3;
+      this.shine.width = l.w; this.shine.height = l.h;
+      q.drawImage(l.face, 0, 0);
+      q.globalCompositeOperation = 'source-in';
+      q.fillStyle = '#ffffffb0';
+      q.beginPath(); for (let j = 0; j < l.h; j++) { q.rect(Math.round(at - j * 0.5), j, 9, 1); q.rect(Math.round(at - j * 0.5) + 12, j, 3, 1); }
+      q.fill();
+      c.drawImage(this.shine, x, y);
+    }
+    return l;
+  }
+  private shine = document.createElement('canvas');
 
   // menus -----------------------------------------------------------------
   /** where the open menu sits; drawing and clicking share it */
