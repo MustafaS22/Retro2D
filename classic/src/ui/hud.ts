@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { Game } from '../game';
 
 /** DOM HUD: only touches the DOM when a value actually changes. */
@@ -20,6 +21,8 @@ export class Hud {
   private last = { clock: -1, wkey: -1, okey: -1, stars: -1, cash: -1, weapon: '', hp: -1, car: -2, search: false, driving: false };
   private toastT = 0;
   private hintT = 14;
+  private arrow: HTMLElement | null = null;
+  private v3 = new THREE.Vector3();
 
   constructor() {
     for (let i = 0; i < 5; i++) {
@@ -105,6 +108,7 @@ export class Hud {
       l.wkey = wkey;
       this.weapon.textContent = g.player.weaponLabel();
     }
+    document.body.classList.toggle('lowhp', g.player.hp / g.player.maxHp < 0.35 && !g.player.dead);
     const hp = Math.round((g.player.hp / g.player.maxHp) * 20);
     if (hp !== l.hp) {
       l.hp = hp;
@@ -130,6 +134,7 @@ export class Hud {
       this.objective.innerHTML = obj;
       this.objective.classList.toggle('on', obj !== '');
     }
+    this.updateArrow(g);
     if (this.dlgT > 0) {
       this.dlgT -= dt;
       if (this.dlgT <= 0) this.dialog.classList.remove('on');
@@ -142,6 +147,40 @@ export class Hud {
       this.hintT -= dt;
       if (this.hintT <= 0) this.hint.textContent = '';
     }
+  }
+
+  /** edge-of-screen arrow toward the current objective (or nearest contact when idle) */
+  private updateArrow(g: Game): void {
+    if (!this.arrow) {
+      this.arrow = document.createElement('div');
+      this.arrow.id = 'compass';
+      this.arrow.innerHTML = '<i></i><span></span>';
+      document.getElementById('app')!.appendChild(this.arrow);
+    }
+    const m = g.missions;
+    let best: { x: number; z: number } | null = null;
+    let bd = Infinity;
+    for (let i = 0; i < m.blipCount; i++) {
+      const b = m.getBlip(i);
+      if (b.color === 0xff4fa8 || g.player.dead) continue;
+      const d = Math.hypot(b.x - g.px, b.z - g.pz);
+      if (d < bd) { bd = d; best = b; }
+    }
+    const el = this.arrow;
+    if (!best || bd < 9) { el.classList.remove('on'); return; }
+    const W = window.innerWidth, H = window.innerHeight;
+    const v = this.v3.set(best.x, 0, best.z).project(g.renderer.camera);
+    let sx = (v.x * 0.5 + 0.5) * W, sy = (-v.y * 0.5 + 0.5) * H;
+    const cx = W / 2, cy = H / 2;
+    const dx = sx - cx, dy = sy - cy;
+    const mx = W / 2 - 46, my = H / 2 - 70;
+    if (Math.abs(dx) < mx && Math.abs(dy) < my) { el.classList.remove('on'); return; }
+    const k = Math.min(mx / Math.abs(dx || 1e-6), my / Math.abs(dy || 1e-6));
+    sx = cx + dx * k; sy = cy + dy * k;
+    el.classList.add('on');
+    el.style.transform = `translate(${sx | 0}px,${sy | 0}px)`;
+    (el.firstChild as HTMLElement).style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+    (el.lastChild as HTMLElement).textContent = `${Math.round(bd)}m`;
   }
 
   setWasted(on: boolean): void {

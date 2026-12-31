@@ -287,9 +287,12 @@ void main(){
   c = mix(c, c * vec3(0.55, 0.45, 0.72), soft * 0.85);
   // gentle grade: slightly richer colour, soft vignette; much lighter dither so flat areas stay clean
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
-  c = mix(vec3(lum), c, 1.14);
+  c = mix(vec3(lum), c, 1.2);
+  // filmic contrast + split tone: warm highlights, cool shadows
+  c = c * c * (3.0 - 2.0 * c) * 0.35 + c * 0.65;
+  c += vec3(0.035, 0.012, -0.03) * smoothstep(0.45, 1.0, lum) + vec3(-0.015, 0.0, 0.03) * (1.0 - smoothstep(0.0, 0.4, lum));
   vec2 q = (gl_FragCoord.xy / (uRes * uScale)) - 0.5;
-  c *= 1.0 - 0.22 * dot(q, q) * 1.6;
+  c *= 1.0 - 0.34 * dot(q, q) * 1.6;
   c += (bayer4(px) - 0.5) / uLevels * 0.4;
   c = floor(c * uLevels + 0.5) / uLevels;
   gl_FragColor = vec4(c, 1.0);

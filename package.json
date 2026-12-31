@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Retro 3D-pixel-art top-down crime/driving sandbox (Vite + TypeScript + Three.js)",
+  "description": "Third-person 3D pixel-art crime sandbox (Vite + TypeScript + Three.js)",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",

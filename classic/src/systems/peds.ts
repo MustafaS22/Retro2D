@@ -201,7 +201,7 @@ export class PedManager {
       if (p.kind === 1) g.police.crime(1.0, p.x, p.z);
       else {
         g.police.crime(0.4, p.x, p.z);
-        g.addCash(Math.floor(rand(8, 45)));
+        g.pickups.drop(p.x, p.z, Math.floor(rand(8, 45)) * g.comboMul());
       }
     }
     this.scare(p.x, p.z, 14);

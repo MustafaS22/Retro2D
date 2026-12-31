@@ -171,6 +171,9 @@ export class GameAudio {
     if (weapon === 3) {
       this.burst(0.5, 1800, 120, 0.5);
       this.tone(160, 40, 0.35, 0.4, 'triangle');
+    } else if (weapon === 4) {
+      this.burst(0.28, 3000, 250, 0.6, 'bandpass', 0.7);
+      this.tone(140, 40, 0.18, 0.4, 'sawtooth');
     } else if (weapon === 2) {
       this.burst(0.09, 5200, 900, 0.32, 'bandpass', 1.2);
       this.tone(220, 70, 0.06, 0.22, 'square');
