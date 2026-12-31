@@ -342,12 +342,12 @@ export class Hud {
   private ring(x: number, y: number, r: number, col: string): void { const n = Math.ceil(r * 5); for (let i = 0; i < n; i++) this.rect(x + Math.cos((i / n) * 6.283) * r, y + Math.sin((i / n) * 6.283) * r, 1, 1, col); }
 
   private title(): void {
-    const { W, H } = this, x = 14, s = H < 200 ? 4 : 5, y = Math.round(H * 0.06), t = performance.now() / 1000;
+    const { W, H } = this, x = 14, s = H < 200 ? 6 : 7, y = Math.round(H * 0.06), t = performance.now() / 1000;
     // dark falls off toward the city so the menu always reads
     const cw = Math.ceil(W / 40);
     for (let i = 0; i < 24; i++) this.rect(i * cw, 0, cw, H, `rgba(8,6,15,${(0.72 * (1 - i / 24)).toFixed(2)})`);
     // striped sun behind the name
-    const r = 7 * s, cx = x + 25 * s, cy = y + 8 * s;
+    const r = 6 * s, cx = x + 27 * s, cy = y + 6 * s;
     for (let i = -r; i < r; i++) {
       const k = (i + r) / (2 * r);
       if (k > 0.45 && (i + r + Math.floor(t * 3)) % 6 < Math.round((k - 0.4) * 5)) continue;
@@ -366,8 +366,8 @@ export class Hud {
       this.text(a, wx, wy, hi, 0, s);
       c.restore();
     };
-    word('RETRO', x, y, PINK, '#ffb0d4', '#7a1452');
-    word('CITY', x + 5 * s, y + 8 * s + 2, CYAN, '#c8fff8', '#0e5a66');
+    word('ROISTO', x, y, PINK, '#ffb0d4', '#7a1452');
+    this.text('EVERYBODY WANTS A PIECE', x + 2, y + 9 * s, CYAN);
   }
 
   /** where the open menu sits; drawing and clicking share it */

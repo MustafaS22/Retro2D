@@ -25,6 +25,7 @@ export type DropKind = 'cash' | 'health' | 'armor' | 'gun' | 'star';
 interface Drop { x: number; y: number; z: number; kind: DropKind; n: number; gun?: GunId; t: number; mesh: THREE.Mesh; id?: number }
 export const OPT = { volume: 8, music: 6, sens: 5, pixels: 0, shake: 2, flash: 1, invert: 0 };
 const PIXELS = [180, 240, 360];
+/** kept from the game's first name so existing saves still load */
 const SAVE = 'retro-city-3d';
 
 export class Game {
@@ -167,7 +168,7 @@ export class Game {
     this.fresh = true;
     this.snapCam();
     this.pipe.fade = 1;
-    if (!cont) { this.hud.banner('RETRO CITY', 'EVERYBODY WANTS A PIECE', '#ff64ad', 4); this.missions.start(0); }
+    if (!cont) { this.hud.banner('ROISTO', 'EVERYBODY WANTS A PIECE', '#ff64ad', 4); this.missions.start(0); }
   }
   pause(): void {
     if (this.hud.menu || this.mode !== 'play') return;

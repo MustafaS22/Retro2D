@@ -1,4 +1,6 @@
-# RETRO CITY
+# ROISTO
+
+*Roisto* is Finnish for villain.
 
 A third-person crime sandbox in chunky 3D pixel art, for the browser. Vite, TypeScript and
 Three.js. There are no image, model or sound files: everything is generated in code.
